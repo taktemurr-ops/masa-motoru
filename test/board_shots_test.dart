@@ -20,6 +20,8 @@ import 'package:studio_core/core/level_plan.dart';
 
 final _out = Platform.environment['SHOTS_DIR'];
 final _log = <String>[];
+final _only = (Platform.environment['SHOTS_ONLY'] ?? '').split(',').where((x) => x.isNotEmpty).toSet();
+bool _pick(String name) => _only.isEmpty || _only.contains(name);
 
 Future<void> _loadFonts() async {
   Future<void> load(String family, Iterable<File> files) async {
@@ -45,7 +47,7 @@ Future<void> _loadFonts() async {
   await load('Noto Sans CJK', [File('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc')]);
 }
 
-PlayContext _ctx(GeneratedLevel gl, {List<SeatRole> seats = const [], void Function(RoundResult)? fin}) => PlayContext(
+PlayContext _ctx(GeneratedLevel gl, {List<SeatRole> seats = const [], void Function(RoundResult)? fin, String lang = 'tr'}) => PlayContext(
       spec: gl.spec,
       generated: gl,
       resume: const {},
@@ -54,7 +56,7 @@ PlayContext _ctx(GeneratedLevel gl, {List<SeatRole> seats = const [], void Funct
       colorBlind: false,
       reducedMotion: true,
       leftHanded: false,
-      lang: 'tr',
+      lang: lang,
       t: (k, [p = const {}]) => k,
       finish: fin ?? (_) {},
       saveResume: (_) {},
@@ -67,14 +69,14 @@ PlayContext _ctx(GeneratedLevel gl, {List<SeatRole> seats = const [], void Funct
 
 final _key = GlobalKey();
 
-Widget _host(Widget child) => MaterialApp(
+Widget _host(Widget child, [String lang = 'tr']) => MaterialApp(
       theme: ThemeData(
         brightness: Brightness.light,
         extensions: const [StudioLook()],
         fontFamily: 'Roboto',
         fontFamilyFallback: const ['Noto Naskh Arabic', 'Noto Sans CJK'],
       ),
-      home: Scaffold(backgroundColor: const Color(0xFF101426), body: RepaintBoundary(key: _key, child: child)),
+      home: Scaffold(backgroundColor: const Color(0xFF101426), body: RepaintBoundary(key: _key, child: Directionality(textDirection: lang == 'ar' ? TextDirection.rtl : TextDirection.ltr, child: child))),
     );
 
 Future<void> _shot(WidgetTester t, String name) async {
@@ -165,6 +167,7 @@ void main() {
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = const Size(393, 760);
     for (final (name, rules, skin) in _games) {
+      if (!_pick(name)) continue;
       for (final n in [1, 5]) {
         try {
           final gl = lv(rules, n);
@@ -184,6 +187,7 @@ void main() {
 
   testWidgets('botlarla baştan sona oyunlar (telefon + tablet)', (t) async {
     for (final (name, rules, skin) in _games) {
+      if (!_pick(name)) continue;
       final tablet = name.hashCode % 3 == 0;
       t.view.devicePixelRatio = 1;
       t.view.physicalSize = tablet ? const Size(1280, 740) : const Size(393, 760);
@@ -208,4 +212,30 @@ void main() {
     }
     t.view.reset();
   }, skip: skip, timeout: const Timeout(Duration(minutes: 40)));
+
+  testWidgets('öncelikli oyunlar: 1-2-3-5-10. bölüm telefon (tr), tablet ar/ja', (t) async {
+    t.view.devicePixelRatio = 1;
+    for (final (name, rules, skin) in _games) {
+      if (!_pick(name)) continue;
+      for (final (n, size, lang) in [
+        (2, const Size(393, 760), 'tr'),
+        (3, const Size(393, 760), 'tr'),
+        (10, const Size(393, 760), 'tr'),
+        (3, const Size(1280, 740), 'ar'),
+        (10, const Size(800, 1180), 'ja'),
+      ]) {
+        t.view.physicalSize = size;
+        try {
+          final gl = lv(rules, n);
+          await t.pumpWidget(_host(BoardView(key: UniqueKey(), ctx: _ctx(gl, lang: lang), skin: skin), lang));
+          await _run(t, 1200);
+          await _shot(t, '${name}_p${n}_$lang${size.width > 500 ? '_tab' : ''}');
+          _log.add('$name $n $lang ok ${t.takeException() ?? ''}');
+        } catch (e) {
+          _log.add('$name $n $lang HATA $e');
+        }
+      }
+    }
+    t.view.reset();
+  }, skip: skip, timeout: const Timeout(Duration(minutes: 25)));
 }
