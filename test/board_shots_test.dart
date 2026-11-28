@@ -47,10 +47,10 @@ Future<void> _loadFonts() async {
   await load('Noto Sans CJK', [File('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc')]);
 }
 
-PlayContext _ctx(GeneratedLevel gl, {List<SeatRole> seats = const [], void Function(RoundResult)? fin, String lang = 'tr'}) => PlayContext(
+PlayContext _ctx(GeneratedLevel gl, {List<SeatRole> seats = const [], void Function(RoundResult)? fin, String lang = 'tr', Map<String, Object?> resume = const {}}) => PlayContext(
       spec: gl.spec,
       generated: gl,
-      resume: const {},
+      resume: resume,
       pieceColors: const [Color(0xFF3E6FB0), Color(0xFFC8553D), Color(0xFF2E8B57), Color(0xFFE0A100)],
       background: const [Color(0xFF1A2E5C), Color(0xFF3A6FC4)],
       colorBlind: false,
@@ -252,6 +252,36 @@ void main() {
     await t.pumpWidget(_host(BoardView(key: UniqueKey(), ctx: _ctx(gl), skin: const TavlaSkin())));
     await _run(t, 5000);
     await _shot(t, 'tavla_b1_5s');
+    t.view.reset();
+  }, skip: skip);
+
+  testWidgets('go sayım aşaması ve sonuç hapı', (t) async {
+    final r = MasaPresets.go('oyun-go');
+    const rules = GoRules();
+    final c = List.filled(81, -1);
+    for (var k = 0; k < 9; k++) {
+      c[k * 9 + 4] = 0;
+      c[k * 9 + 5] = 1;
+    }
+    c[4 * 9 + 1] = 1;
+    c[2 * 9 + 2] = 1;
+    final st = GridState(9, 9, c);
+    rules.apply(st, kPass);
+    rules.apply(st, kPass);
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(393, 760);
+    final gl = lv(r, 1);
+    await t.pumpWidget(_host(BoardView(key: UniqueKey(), ctx: _ctx(gl, resume: {'snap': st.serialize(), 'secs': 0, 'hints': 0}), skin: const DiscSkin(DiscBoard.wood, kBlackWhite))));
+    await _run(t, 1500);
+    await _shot(t, 'go_sayim');
+    final over = GridState(9, 9, List.of(c));
+    rules.apply(over, kPass);
+    rules.apply(over, kPass);
+    rules.apply(over, kPass);
+    rules.apply(over, kPass);
+    await t.pumpWidget(_host(BoardView(key: UniqueKey(), ctx: _ctx(gl, resume: {'snap': over.serialize(), 'secs': 0, 'hints': 0}), skin: const DiscSkin(DiscBoard.wood, kBlackWhite))));
+    await _run(t, 1500);
+    await _shot(t, 'go_bitti');
     t.view.reset();
   }, skip: skip);
 }
