@@ -5,8 +5,8 @@ import 'grid_state.dart';
 
 /// Go: alan sayımı (Çin), komi 6,5. Siyah (0) başlar. İki pas oyunu
 /// bitirir; ardından ölü taşlar otomatik belirlenip tahtadan kaldırılır (bot
-/// önerisi: tahtanın çok sayıda rastgele devamında rakibin alanında kalan
-/// gruplar) ve esirlere eklenir. Japon sayımı ([territoryScore]: boş alan +
+/// önerisi: rakip alanında kuşatılmış, kendi alanı ve iki gözü olmayan
+/// gruplar; bkz. [deadStones]) ve esirlere eklenir. Japon sayımı ([territoryScore]: boş alan +
 /// esir) aynı sonuçla gösterilebilir.
 /// vars: [0] bitti, [1] üst üste pas, [2] ko noktası + 1, [3..4] esirler,
 /// [5] oyun sonunda kaldırılan ölü taş sayısı.
@@ -181,56 +181,95 @@ class GoRules extends BoardRules<GridState> {
   @override
   bool isOver(GridState s) => s.vars[0] == 1;
 
-  /// Ölü grupların taşları: [playouts] rastgele devamda (göz doldurmadan)
-  /// grubun noktalarının çoğu rakibe kalıyorsa ölü sayılır.
-  List<int> deadStones(GridState s, {int playouts = 48}) {
-    final own = List.filled(n * n, 0);
-    var seed = 17;
-    for (final v in s.cells) {
-      seed = (seed * 31 + v + 2) & 0x3fffffff;
-    }
-    final r = SeededRandom(seed);
-    for (var k = 0; k < playouts; k++) {
-      final c = s.copy()
-        ..vars[0] = 0
-        ..vars[1] = 0;
-      var passes = 0, guard = 0;
-      while (passes < 2 && guard++ < n * n * 3) {
-        final p = c.turn;
-        final empties = [for (var i = 0; i < n * n; i++) if (c.cells[i] < 0) i];
-        var pick = -1;
-        while (empties.isNotEmpty) {
-          final j = r.nextInt(empties.length);
-          final i = empties[j];
-          if (legalAt(c, i) && !ownEye(c, i, p)) {
-            pick = i;
-            break;
-          }
-          empties[j] = empties.last;
-          empties.removeLast();
-        }
-        if (pick < 0) {
-          passes++;
-          c.vars[2] = 0;
-          c.turn = 1 - p;
-          continue;
-        }
-        passes = 0;
-        _place(c, pick);
-      }
-      final o = _owners(c);
-      for (var i = 0; i < n * n; i++) {
-        if (s.cells[i] >= 0 && o[i] == s.cells[i]) own[i]++;
-      }
-    }
+  /// Ölü taşlar (bot önerisi, durağan çözümleme): kendi rengine ait bir alana
+  /// (en az 2 noktalık ya da iki göz) değmeyen ve boşluklar + kendi taşları
+  /// üzerinden yayıldığında yalnız rakip taşlarına çarpan (kuşatılmış) gruplar
+  /// aday olur; bölgesini en az dolduran aday kaldırılır, alanlar yeniden
+  /// hesaplanır ve tekrarlanır. Böylece rakip alanındaki dağınık taşlar ölü,
+  /// onları çevreleyen duvarlar canlı sayılır.
+  List<int> deadStones(GridState s) {
+    final cells = List.of(s.cells);
     final dead = <int>[];
-    final seen = <int>{};
-    for (var i = 0; i < n * n; i++) {
-      if (s.cells[i] < 0 || seen.contains(i)) continue;
-      final (stones, _) = group(s.cells, i);
-      seen.addAll(stones);
-      final keep = stones.fold<int>(0, (a, x) => a + own[x]) / (stones.length * playouts);
-      if (keep < 0.35) dead.addAll(stones);
+    for (var round = 0; round < 40; round++) {
+      // Boş bölgeler ve sınır renkleri.
+      final region = List.filled(n * n, -1);
+      final regSize = <int>[], regBorder = <Set<int>>[];
+      for (var i = 0; i < n * n; i++) {
+        if (cells[i] >= 0 || region[i] >= 0) continue;
+        final id = regSize.length;
+        var size = 0;
+        final border = <int>{};
+        final stack = [i];
+        region[i] = id;
+        while (stack.isNotEmpty) {
+          final x = stack.removeLast();
+          size++;
+          for (final y in nb(x)) {
+            if (cells[y] >= 0) {
+              border.add(cells[y]);
+            } else if (region[y] < 0) {
+              region[y] = id;
+              stack.add(y);
+            }
+          }
+        }
+        regSize.add(size);
+        regBorder.add(border);
+      }
+      var bestRatio = 2.0;
+      List<int>? bestStones;
+      final seen = <int>{};
+      for (var i = 0; i < n * n; i++) {
+        if (cells[i] < 0 || seen.contains(i)) continue;
+        final col = cells[i];
+        final (stones, _) = group(cells, i);
+        seen.addAll(stones);
+        var eyes = 0, home = false;
+        final regs = <int>{};
+        for (final x in stones) {
+          for (final y in nb(x)) {
+            if (cells[y] < 0) regs.add(region[y]);
+          }
+        }
+        for (final r in regs) {
+          if (regBorder[r].length == 1) {
+            if (regSize[r] >= 2) home = true;
+            if (regSize[r] == 1) eyes++;
+          }
+        }
+        if (home || eyes >= 2) continue;
+        // Kuşatma: boşluklar ve kendi taşları üzerinden yayıl.
+        final reach = <int>{...stones};
+        final stack = [...stones];
+        var mine = 0, total = 0;
+        while (stack.isNotEmpty) {
+          final x = stack.removeLast();
+          total++;
+          if (cells[x] == col) mine++;
+          for (final y in nb(x)) {
+            if (cells[y] == 1 - col) continue;
+            if (reach.add(y)) stack.add(y);
+          }
+        }
+        // Bölgede rakip taşı yoksa (tahtanın tek sahibi) kuşatılmış değildir.
+        var opp = false;
+        for (final x in reach) {
+          for (final y in nb(x)) {
+            if (cells[y] == 1 - col) opp = true;
+          }
+        }
+        if (!opp) continue;
+        final ratio = mine / total;
+        if (ratio < bestRatio) {
+          bestRatio = ratio;
+          bestStones = [for (final x in reach) if (cells[x] == col) x];
+        }
+      }
+      if (bestStones == null || bestRatio > 0.34) break;
+      for (final x in bestStones) {
+        cells[x] = -1;
+      }
+      dead.addAll(bestStones);
     }
     return dead;
   }
@@ -244,26 +283,6 @@ class GoRules extends BoardRules<GridState> {
       s.vars[3 + (1 - col)]++;
     }
     s.vars[5] = dead.length;
-  }
-
-  void _place(GridState s, int i) {
-    final p = s.turn;
-    s.cells[i] = p;
-    var captured = 0, last = -1;
-    for (final y in nb(i)) {
-      if (s.cells[y] != 1 - p) continue;
-      final (stones, libs) = group(s.cells, y);
-      if (libs == 0) {
-        for (final x in stones) {
-          s.cells[x] = -1;
-        }
-        captured += stones.length;
-        last = stones.first;
-      }
-    }
-    final (own, libs) = group(s.cells, i);
-    s.vars[2] = captured == 1 && own.length == 1 && libs == 1 ? last + 1 : 0;
-    s.turn = 1 - p;
   }
 
   /// Her noktanın sahibi (taş ya da yalnız bir rengin çevrelediği boşluk; -1 yok).
