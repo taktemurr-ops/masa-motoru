@@ -416,7 +416,17 @@ class _BoardViewState extends State<BoardView> {
   Widget _build(BuildContext context) {
     final status = rules.status(s, ctx.lang);
     final myTurn = _isLocal(s.turn) && !_over;
-    final turnText = _flash ??
+    // Oyun bitince sıra hapı sonucu gösterir ("Rakip düşünüyor"da kalmaz).
+    final endText = !_over
+        ? null
+        : ctx.passAndPlay
+            ? _t(_tGameOver)
+            : switch (outcomeFor(rules, s, _viewer)) {
+                Outcome.win => _t(_tWonIt),
+                Outcome.loss => _t(_tLostIt),
+                Outcome.draw => _t(_tDrawIt),
+              };
+    final turnText = endText ?? _flash ??
         (ctx.passAndPlay && myTurn
             ? ctx.seatName(s.turn)
             : myTurn
@@ -542,6 +552,10 @@ class _SeatP extends CustomPainter {
 }
 
 // tr en de es fr ar fa he ur ru uk pl cs ro hu el it pt nl sv da nb fi ja ko zh hi bn id ms th vi fil
+const _tWonIt = ['Kazandın!', 'You won!', 'Gewonnen!', '¡Ganaste!', 'Gagné !', 'لقد فزت!', 'بردی!', 'ניצחת!', 'آپ جیت گئے!', 'Вы победили!', 'Ви перемогли!', 'Wygrałeś!', 'Vyhrál jsi!', 'Ai câștigat!', 'Nyertél!', 'Κέρδισες!', 'Hai vinto!', 'Você venceu!', 'Gewonnen!', 'Du vann!', 'Du vandt!', 'Du vant!', 'Voitit!', '勝ち！', '승리!', '你赢了！', 'आप जीत गए!', 'আপনি জিতেছেন!', 'Kamu menang!', 'Anda menang!', 'คุณชนะ!', 'Bạn thắng!', 'Panalo ka!'];
+const _tLostIt = ['Kaybettin', 'You lost', 'Verloren', 'Perdiste', 'Perdu', 'لقد خسرت', 'باختی', 'הפסדת', 'آپ ہار گئے', 'Вы проиграли', 'Ви програли', 'Przegrałeś', 'Prohrál jsi', 'Ai pierdut', 'Vesztettél', 'Έχασες', 'Hai perso', 'Você perdeu', 'Verloren', 'Du förlorade', 'Du tabte', 'Du tapte', 'Hävisit', '負け', '패배', '你输了', 'आप हार गए', 'আপনি হেরেছেন', 'Kamu kalah', 'Anda kalah', 'คุณแพ้', 'Bạn thua', 'Talo ka'];
+const _tDrawIt = ['Berabere', 'Draw', 'Unentschieden', 'Empate', 'Match nul', 'تعادل', 'مساوی', 'תיקו', 'برابر', 'Ничья', 'Нічия', 'Remis', 'Remíza', 'Remiză', 'Döntetlen', 'Ισοπαλία', 'Pareggio', 'Empate', 'Gelijkspel', 'Oavgjort', 'Uafgjort', 'Uavgjort', 'Tasapeli', '引き分け', '무승부', '平局', 'बराबरी', 'ড্র', 'Seri', 'Seri', 'เสมอ', 'Hòa', 'Tabla'];
+const _tGameOver = ['Oyun bitti', 'Game over', 'Spiel vorbei', 'Fin de la partida', 'Partie terminée', 'انتهت اللعبة', 'بازی تمام شد', 'המשחק נגמר', 'کھیل ختم', 'Игра окончена', 'Гру завершено', 'Koniec gry', 'Konec hry', 'Joc terminat', 'Játék vége', 'Τέλος παιχνιδιού', 'Partita finita', 'Fim de jogo', 'Spel voorbij', 'Spelet slut', 'Spillet er slut', 'Spillet er over', 'Peli päättyi', 'ゲーム終了', '게임 종료', '游戏结束', 'खेल खत्म', 'খেলা শেষ', 'Permainan selesai', 'Permainan tamat', 'จบเกม', 'Kết thúc', 'Tapos ang laro'];
 const _tYourTurn = ['Sıra sende', 'Your turn', 'Du bist dran', 'Tu turno', 'À vous', 'دورك', 'نوبت توست', 'תורך', 'آپ کی باری', 'Ваш ход', 'Ваш хід', 'Twój ruch', 'Jsi na tahu', 'Rândul tău', 'Te jössz', 'Σειρά σου', 'Tocca a te', 'Sua vez', 'Jouw beurt', 'Din tur', 'Din tur', 'Din tur', 'Sinun vuorosi', 'あなたの番', '당신 차례', '轮到你了', 'आपकी बारी', 'আপনার পালা', 'Giliranmu', 'Giliran anda', 'ตาของคุณ', 'Đến lượt bạn', 'Ikaw na'];
 const _tThinking = ['Rakip düşünüyor…', 'Opponent is thinking…', 'Gegner überlegt…', 'El rival piensa…', "L'adversaire réfléchit…", 'الخصم يفكر…', 'حریف فکر می‌کند…', 'היריב חושב…', 'مخالف سوچ رہا ہے…', 'Соперник думает…', 'Суперник думає…', 'Rywal myśli…', 'Soupeř přemýšlí…', 'Adversarul se gândește…', 'Az ellenfél gondolkodik…', 'Ο αντίπαλος σκέφτεται…', "L'avversario pensa…", 'O rival está pensando…', 'Tegenstander denkt na…', 'Motståndaren tänker…', 'Modstanderen tænker…', 'Motstanderen tenker…', 'Vastustaja miettii…', '相手が考え中…', '상대가 생각 중…', '对手思考中…', 'विरोधी सोच रहा है…', 'প্রতিপক্ষ ভাবছে…', 'Lawan sedang berpikir…', 'Lawan sedang berfikir…', 'คู่แข่งกำลังคิด…', 'Đối thủ đang nghĩ…', 'Nag-iisip ang kalaban…'];
 const _tPass = ['Pas', 'Pass', 'Passen', 'Pasar', 'Passer', 'تمرير', 'پاس', 'פס', 'پاس', 'Пас', 'Пас', 'Pas', 'Pas', 'Pas', 'Passz', 'Πάσο', 'Passo', 'Passar', 'Passen', 'Pass', 'Pas', 'Pass', 'Ohi', 'パス', '패스', '过', 'पास', 'পাস', 'Lewati', 'Langkau', 'ผ่าน', 'Bỏ lượt', 'Pasa'];

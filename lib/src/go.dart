@@ -1,4 +1,5 @@
 import 'package:studio_core/core/rng.dart';
+import 'package:studio_core/core/strings.dart';
 
 import 'board_game.dart';
 import 'grid_state.dart';
@@ -8,8 +9,15 @@ import 'grid_state.dart';
 /// önerisi: rakip alanında kuşatılmış, kendi alanı ve iki gözü olmayan
 /// gruplar; bkz. [deadStones]) ve esirlere eklenir. Japon sayımı ([territoryScore]: boş alan +
 /// esir) aynı sonuçla gösterilebilir.
-/// vars: [0] bitti, [1] üst üste pas, [2] ko noktası + 1, [3..4] esirler,
-/// [5] oyun sonunda kaldırılan ölü taş sayısı.
+///
+/// Sayım aşaması: iki pastan sonra bot ölü grupları işaretler (hücre 10 +
+/// renk). Oyuncular bir taşa dokunarak grubunu ölü/canlı çevirir; iki oyuncu
+/// art arda Pas ile onaylayınca işaretli taşlar kaldırılır ve sayılır. Bot,
+/// kendi tahminine aykırı (kendi aleyhine) bir işaretlemeye itiraz eder: oyun
+/// sürer (gerçek Go'daki gibi anlaşmazlıkta oynanarak çözülür).
+/// vars: [0] 0 oyun / 1 bitti / 2 sayım (ölü taş işaretleme), [1] üst üste
+/// pas, [2] ko noktası + 1, [3..4] esirler, [5] kaldırılan ölü taş sayısı,
+/// [6] sayımda art arda onay sayısı.
 class GoRules extends BoardRules<GridState> {
   final int n;
   const GoRules([this.n = 9]);
@@ -89,11 +97,13 @@ class GoRules extends BoardRules<GridState> {
   @override
   List<int> moves(GridState s) {
     if (isOver(s)) return const [];
+    if (marking(s)) return [for (var i = 0; i < n * n; i++) if (s.cells[i] >= 0) mv(-1, i), kPass, resumeMove];
     return [for (var i = 0; i < n * n; i++) if (legalAt(s, i)) mv(-1, i), kPass];
   }
 
   @override
   List<int> searchMoves(GridState s) {
+    if (marking(s)) return const [kPass];
     final p = s.turn;
     final near = <int>{};
     var stones = 0;
@@ -146,14 +156,22 @@ class GoRules extends BoardRules<GridState> {
   void apply(GridState s, int m) {
     final p = s.turn;
     s.ply++;
+    if (marking(s)) {
+      _applyMarking(s, m);
+      return;
+    }
     if (m == kPass) {
       s.vars[1]++;
       s.vars[2] = 0;
       s.last = -1;
       s.turn = 1 - p;
       if (s.vars[1] >= 2) {
-        s.vars[0] = 1;
-        removeDead(s);
+        // Sayım: bot ölü grupları işaretler.
+        for (final i in deadStones(s)) {
+          s.cells[i] += 10;
+        }
+        s.vars[0] = 2;
+        s.vars[6] = 0;
       }
       return;
     }
@@ -180,6 +198,83 @@ class GoRules extends BoardRules<GridState> {
 
   @override
   bool isOver(GridState s) => s.vars[0] == 1;
+
+  /// Sayım (ölü taş işaretleme) aşamasında mı.
+  bool marking(GridState s) => s.vars[0] == 2;
+
+  /// Sayımda oyuna dönüş hamlesi (itiraz).
+  int get resumeMove => mv(-1, n * n);
+
+  bool markedDead(GridState s, int i) => s.cells[i] >= 10;
+
+  void _applyMarking(GridState s, int m) {
+    final p = s.turn;
+    if (m == kPass) {
+      s.vars[6]++;
+      if (s.vars[6] >= 2) {
+        var dead = 0;
+        for (var i = 0; i < n * n; i++) {
+          if (s.cells[i] >= 10) {
+            s.vars[3 + (1 - (s.cells[i] - 10))]++;
+            s.cells[i] = -1;
+            dead++;
+          }
+        }
+        s.vars[5] = dead;
+        s.vars[0] = 1;
+        return;
+      }
+      s.turn = 1 - p;
+      return;
+    }
+    final i = mvTo(m);
+    if (i >= n * n) {
+      // İtiraz: işaretler kalkar, oyun sürer; sıra rakipte.
+      for (var k = 0; k < n * n; k++) {
+        if (s.cells[k] >= 10) s.cells[k] -= 10;
+      }
+      s.vars[0] = 0;
+      s.vars[1] = 0;
+      s.vars[6] = 0;
+      s.turn = 1 - p;
+      return;
+    }
+    // Grubu (aynı renkten bitişik taşlar) ölü/canlı çevir.
+    final col = s.cells[i] % 10;
+    final toDead = s.cells[i] < 10;
+    final seen = <int>{i};
+    final stack = [i];
+    while (stack.isNotEmpty) {
+      final x = stack.removeLast();
+      s.cells[x] = toDead ? col + 10 : col;
+      for (final y in nb(x)) {
+        if (s.cells[y] >= 0 && s.cells[y] % 10 == col && seen.add(y)) stack.add(y);
+      }
+    }
+    s.vars[6] = 0;
+    s.last = -1;
+  }
+
+  /// İşaretler kaldırılmış (ölüler boş) taş dizisi.
+  List<int> _alive(GridState s) => [for (final v in s.cells) v >= 10 ? -1 : v];
+
+  @override
+  int? policy(GridState s, double noise, SeededRandom r) {
+    if (!marking(s)) return null;
+    final me = s.turn;
+    final plain = GridState(n, n, [for (final v in s.cells) v >= 10 ? v - 10 : v]);
+    final est = deadStones(plain).toSet();
+    for (var i = 0; i < n * n; i++) {
+      final v = s.cells[i];
+      if (v < 0) continue;
+      final col = v % 10;
+      final marked = v >= 10;
+      // Kendi canlı taşım ölü sayılmış ya da rakibin ölü taşı canlı sayılmış.
+      if (col == me && marked && !est.contains(i)) return resumeMove;
+      if (col != me && !marked && est.contains(i)) return resumeMove;
+    }
+    return kPass;
+  }
 
   /// Ölü taşlar (bot önerisi, durağan çözümleme): kendi rengine ait bir alana
   /// (en az 2 noktalık ya da iki göz) değmeyen ve boşluklar + kendi taşları
@@ -274,17 +369,6 @@ class GoRules extends BoardRules<GridState> {
     return dead;
   }
 
-  /// Ölü taşları kaldır, esirlere ekle.
-  void removeDead(GridState s) {
-    final dead = deadStones(s);
-    for (final i in dead) {
-      final col = s.cells[i];
-      s.cells[i] = -1;
-      s.vars[3 + (1 - col)]++;
-    }
-    s.vars[5] = dead.length;
-  }
-
   /// Her noktanın sahibi (taş ya da yalnız bir rengin çevrelediği boşluk; -1 yok).
   List<int> _owners(GridState s) {
     final o = List.filled(n * n, -1);
@@ -335,10 +419,11 @@ class GoRules extends BoardRules<GridState> {
 
   /// Alan sayımı: taşlar + yalnız bir rengin çevrelediği boş alanlar.
   (int, int) area(GridState s) {
+    final cells = _alive(s); // sayımda ölü işaretliler boş sayılır
     final a = [0, 0];
     final seen = List.filled(n * n, false);
     for (var i = 0; i < n * n; i++) {
-      final v = s.cells[i];
+      final v = cells[i];
       if (v >= 0) {
         a[v]++;
         continue;
@@ -352,7 +437,7 @@ class GoRules extends BoardRules<GridState> {
         final x = stack.removeLast();
         region.add(x);
         for (final y in nb(x)) {
-          final w = s.cells[y];
+          final w = cells[y];
           if (w >= 0) {
             borders.add(w);
           } else if (!seen[y]) {
@@ -374,6 +459,11 @@ class GoRules extends BoardRules<GridState> {
 
   @override
   double evaluate(GridState s, int player) {
+    if (marking(s)) {
+      final (b, w) = area(s);
+      final d = (b - w) - komi2 / 2;
+      return (player == 0 ? d : -d) * 2;
+    }
     // Etki: her boş nokta 2 adım içindeki taşlara göre paylaşılır.
     var score = 0.0;
     for (var i = 0; i < n * n; i++) {
@@ -406,8 +496,45 @@ class GoRules extends BoardRules<GridState> {
   @override
   String status(GridState s, String lang) {
     final (b, w) = area(s);
-    return '● $b  ·  ○ $w + 6.5';
+    final score = '● $b  ·  ○ $w + 6.5';
+    return marking(s) ? '${Strings.pick(_markHelp, lang)}\n$score' : score;
   }
+
+  static const _markHelp = [
+    'Sayım: ölü taşlar soluk. Dokunarak grubu ölü/canlı çevir, Pas ile onayla.',
+    'Scoring: dead stones are faded. Tap a group to toggle dead/alive, Pass to confirm.',
+    'Zählung: tote Steine sind blass. Gruppe antippen = tot/lebendig, Passen = bestätigen.',
+    'Recuento: piedras muertas atenuadas. Toca un grupo para cambiar muerto/vivo; Pasar confirma.',
+    'Décompte : pierres mortes estompées. Touchez un groupe pour basculer mort/vivant, Passer pour valider.',
+    'العدّ: الأحجار الميتة باهتة. المس مجموعة لتبديل ميتة/حية، و«تمرير» للتأكيد.',
+    'شمارش: سنگ‌های مرده کم‌رنگ‌اند. برای تغییر مرده/زنده روی گروه بزن، با پاس تأیید کن.',
+    'ספירה: אבנים מתות דהויות. געו בקבוצה להחלפת מתה/חיה, פס לאישור.',
+    'گنتی: مردہ پتھر ہلکے ہیں۔ گروپ کو چھو کر مردہ/زندہ بدلیں، پاس سے تصدیق کریں۔',
+    'Подсчёт: мёртвые камни бледные. Коснитесь группы — мёртвая/живая, «Пас» — подтвердить.',
+    'Підрахунок: мертві камені бліді. Торкніться групи — мертва/жива, «Пас» — підтвердити.',
+    'Liczenie: martwe kamienie są blade. Dotknij grupy, by zmienić martwa/żywa; Pas zatwierdza.',
+    'Počítání: mrtvé kameny jsou bledé. Klepnutím na skupinu přepnete mrtvá/živá, Pas potvrdí.',
+    'Numărare: pietrele moarte sunt estompate. Atinge un grup pentru mort/viu, Pas pentru confirmare.',
+    'Számolás: a halott kövek halványak. Csoportra koppintva halott/élő, Passz = megerősítés.',
+    'Μέτρηση: οι νεκρές πέτρες είναι αχνές. Άγγιξε ομάδα για νεκρή/ζωντανή, Πάσο για επιβεβαίωση.',
+    'Conteggio: pietre morte sbiadite. Tocca un gruppo per morto/vivo, Passa per confermare.',
+    'Contagem: pedras mortas esmaecidas. Toque num grupo para morto/vivo; Passar confirma.',
+    'Telling: dode stenen zijn vaag. Tik op een groep voor dood/levend, Passen om te bevestigen.',
+    'Räkning: döda stenar är bleka. Tryck på en grupp för död/levande, Passa för att bekräfta.',
+    'Optælling: døde sten er blege. Tryk på en gruppe for død/levende, Pas for at bekræfte.',
+    'Telling: døde steiner er bleke. Trykk på en gruppe for død/levende, Pass for å bekrefte.',
+    'Laskenta: kuolleet kivet ovat haaleita. Napauta ryhmää: kuollut/elävä, Passaa vahvistaaksesi.',
+    '整地：死に石は薄く表示。グループをタップで死/生を切替、パスで確定。',
+    '계가: 죽은 돌은 흐리게 표시. 그룹을 눌러 죽음/삶 전환, 패스로 확인.',
+    '数子：死子显示为淡色。点击棋组切换死/活，停一手确认。',
+    'गिनती: मरे पत्थर फीके हैं। समूह छूकर मरा/ज़िंदा बदलें, पास से पुष्टि करें।',
+    'গণনা: মৃত পাথর ফিকে। গ্রুপ ছুঁয়ে মৃত/জীবিত বদলান, পাস দিয়ে নিশ্চিত করুন।',
+    'Penghitungan: batu mati pudar. Ketuk grup untuk mati/hidup, Pas untuk konfirmasi.',
+    'Pengiraan: batu mati pudar. Ketik kumpulan untuk mati/hidup, Lepas untuk sahkan.',
+    'นับแต้ม: หมากตายเป็นสีจาง แตะกลุ่มเพื่อสลับตาย/รอด กดผ่านเพื่อยืนยัน',
+    'Đếm điểm: quân chết mờ đi. Chạm nhóm để đổi chết/sống, Bỏ lượt để xác nhận.',
+    'Bilangan: kupas ang patay na bato. Pindutin ang grupo para patay/buhay, Pass para kumpirmahin.',
+  ];
 
   @override
   GridState fromJson(Map<String, dynamic> j) => GridState.read(j);
