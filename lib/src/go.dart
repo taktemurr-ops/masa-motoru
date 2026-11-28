@@ -3,8 +3,13 @@ import 'package:studio_core/core/rng.dart';
 import 'board_game.dart';
 import 'grid_state.dart';
 
-/// Go: alan sayımı, komi 6,5. Siyah (0) başlar. İki pas oyunu bitirir.
-/// vars: [0] bitti, [1] üst üste pas, [2] ko noktası + 1, [3..4] esirler.
+/// Go: alan sayımı (Çin), komi 6,5. Siyah (0) başlar. İki pas oyunu
+/// bitirir; ardından ölü taşlar otomatik belirlenip tahtadan kaldırılır (bot
+/// önerisi: tahtanın çok sayıda rastgele devamında rakibin alanında kalan
+/// gruplar) ve esirlere eklenir. Japon sayımı ([territoryScore]: boş alan +
+/// esir) aynı sonuçla gösterilebilir.
+/// vars: [0] bitti, [1] üst üste pas, [2] ko noktası + 1, [3..4] esirler,
+/// [5] oyun sonunda kaldırılan ölü taş sayısı.
 class GoRules extends BoardRules<GridState> {
   final int n;
   const GoRules([this.n = 9]);
@@ -146,7 +151,10 @@ class GoRules extends BoardRules<GridState> {
       s.vars[2] = 0;
       s.last = -1;
       s.turn = 1 - p;
-      if (s.vars[1] >= 2) s.vars[0] = 1;
+      if (s.vars[1] >= 2) {
+        s.vars[0] = 1;
+        removeDead(s);
+      }
       return;
     }
     final i = mvTo(m);
@@ -172,6 +180,139 @@ class GoRules extends BoardRules<GridState> {
 
   @override
   bool isOver(GridState s) => s.vars[0] == 1;
+
+  /// Ölü grupların taşları: [playouts] rastgele devamda (göz doldurmadan)
+  /// grubun noktalarının çoğu rakibe kalıyorsa ölü sayılır.
+  List<int> deadStones(GridState s, {int playouts = 48}) {
+    final own = List.filled(n * n, 0);
+    var seed = 17;
+    for (final v in s.cells) {
+      seed = (seed * 31 + v + 2) & 0x3fffffff;
+    }
+    final r = SeededRandom(seed);
+    for (var k = 0; k < playouts; k++) {
+      final c = s.copy()
+        ..vars[0] = 0
+        ..vars[1] = 0;
+      var passes = 0, guard = 0;
+      while (passes < 2 && guard++ < n * n * 3) {
+        final p = c.turn;
+        final empties = [for (var i = 0; i < n * n; i++) if (c.cells[i] < 0) i];
+        var pick = -1;
+        while (empties.isNotEmpty) {
+          final j = r.nextInt(empties.length);
+          final i = empties[j];
+          if (legalAt(c, i) && !ownEye(c, i, p)) {
+            pick = i;
+            break;
+          }
+          empties[j] = empties.last;
+          empties.removeLast();
+        }
+        if (pick < 0) {
+          passes++;
+          c.vars[2] = 0;
+          c.turn = 1 - p;
+          continue;
+        }
+        passes = 0;
+        _place(c, pick);
+      }
+      final o = _owners(c);
+      for (var i = 0; i < n * n; i++) {
+        if (s.cells[i] >= 0 && o[i] == s.cells[i]) own[i]++;
+      }
+    }
+    final dead = <int>[];
+    final seen = <int>{};
+    for (var i = 0; i < n * n; i++) {
+      if (s.cells[i] < 0 || seen.contains(i)) continue;
+      final (stones, _) = group(s.cells, i);
+      seen.addAll(stones);
+      final keep = stones.fold<int>(0, (a, x) => a + own[x]) / (stones.length * playouts);
+      if (keep < 0.35) dead.addAll(stones);
+    }
+    return dead;
+  }
+
+  /// Ölü taşları kaldır, esirlere ekle.
+  void removeDead(GridState s) {
+    final dead = deadStones(s);
+    for (final i in dead) {
+      final col = s.cells[i];
+      s.cells[i] = -1;
+      s.vars[3 + (1 - col)]++;
+    }
+    s.vars[5] = dead.length;
+  }
+
+  void _place(GridState s, int i) {
+    final p = s.turn;
+    s.cells[i] = p;
+    var captured = 0, last = -1;
+    for (final y in nb(i)) {
+      if (s.cells[y] != 1 - p) continue;
+      final (stones, libs) = group(s.cells, y);
+      if (libs == 0) {
+        for (final x in stones) {
+          s.cells[x] = -1;
+        }
+        captured += stones.length;
+        last = stones.first;
+      }
+    }
+    final (own, libs) = group(s.cells, i);
+    s.vars[2] = captured == 1 && own.length == 1 && libs == 1 ? last + 1 : 0;
+    s.turn = 1 - p;
+  }
+
+  /// Her noktanın sahibi (taş ya da yalnız bir rengin çevrelediği boşluk; -1 yok).
+  List<int> _owners(GridState s) {
+    final o = List.filled(n * n, -1);
+    final seen = List.filled(n * n, false);
+    for (var i = 0; i < n * n; i++) {
+      if (s.cells[i] >= 0) {
+        o[i] = s.cells[i];
+        continue;
+      }
+      if (seen[i]) continue;
+      final region = <int>[];
+      final borders = <int>{};
+      final stack = [i];
+      seen[i] = true;
+      while (stack.isNotEmpty) {
+        final x = stack.removeLast();
+        region.add(x);
+        for (final y in nb(x)) {
+          final w = s.cells[y];
+          if (w >= 0) {
+            borders.add(w);
+          } else if (!seen[y]) {
+            seen[y] = true;
+            stack.add(y);
+          }
+        }
+      }
+      if (borders.length == 1) {
+        for (final x in region) {
+          o[x] = borders.first;
+        }
+      }
+    }
+    return o;
+  }
+
+  /// Japon sayımı: boş alan + esirler (komi beyaza).
+  (int, int) territoryScore(GridState s) {
+    final o = _owners(s);
+    var b = 0, w = 0;
+    for (var i = 0; i < n * n; i++) {
+      if (s.cells[i] >= 0) continue;
+      if (o[i] == 0) b++;
+      if (o[i] == 1) w++;
+    }
+    return (b + s.vars[4 - 1], w + s.vars[4]);
+  }
 
   /// Alan sayımı: taşlar + yalnız bir rengin çevrelediği boş alanlar.
   (int, int) area(GridState s) {

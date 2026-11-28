@@ -439,6 +439,60 @@ void main() {
     });
   });
 
+  group('Go ölü taşlar', () {
+    const rules = GoRules();
+    test('oyun sonunda rakip alanındaki ölü taş kaldırılır, yaşayan duvarlar kalır; Japon sayımı aynı sonucu verir', () {
+      final c = List.filled(81, -1);
+      for (var r = 0; r < 9; r++) {
+        c[r * 9 + 4] = 0;
+        c[r * 9 + 5] = 1;
+      }
+      c[4 * 9 + 1] = 1; // siyah alanında tek beyaz taş
+      final s = GridState(9, 9, c);
+      rules.apply(s, kPass);
+      rules.apply(s, kPass);
+      expect(rules.isOver(s), isTrue);
+      expect(s.cells[4 * 9 + 1], -1);
+      expect(s.vars[5], 1);
+      for (var r = 0; r < 9; r++) {
+        expect(s.cells[r * 9 + 4], 0);
+        expect(s.cells[r * 9 + 5], 1);
+      }
+      expect(rules.area(s), (45, 36));
+      expect(rules.winner(s), 0);
+      final (tb, tw) = rules.territoryScore(s);
+      expect(tb, 36 + 1);
+      expect(tw, 27);
+    });
+  });
+
+  group('Fevga dengesi', () {
+    test('200 bot oyunu: beyaz/siyah kazanma oranı %35-65', () {
+      const rr = TavlaRules(TavlaVariant.fevga);
+      final r = SeededRandom(4242);
+      var w0 = 0, first0 = 0, firstWins = 0;
+      for (var g = 0; g < 200; g++) {
+        final s = rr.initial(r);
+        final starter = s.turn;
+        if (starter == 0) first0++;
+        var guard = 0;
+        while (!rr.isOver(s) && guard++ < 3000) {
+          if (rr.needsChance(s)) {
+            rr.applyChance(s, r);
+            continue;
+          }
+          rr.apply(s, rr.policy(s, 0.2, r)!);
+        }
+        expect(rr.isOver(s), isTrue);
+        if (rr.winner(s) == 0) w0++;
+        if (rr.winner(s) == starter) firstWins++;
+      }
+      // ignore: avoid_print
+      print('fevga: 200 oyun, beyaz $w0, beyaz başladı $first0, başlayan kazandı $firstWins');
+      expect(w0, inInclusiveRange(70, 130));
+    }, timeout: const Timeout(Duration(minutes: 4)));
+  });
+
   group('Kızma Birader', () {
     const rules = KizmaRules(4);
 
