@@ -26,7 +26,7 @@ jobs:
       - name: Shots
         run: |
           mkdir -p shots
-          SHOTS_ONLY=tavla,satranc,go,turk-damasi,dama,kizma,pacisi,mangala SHOTS_DIR=$PWD/shots flutter test test/board_shots_test.dart --reporter expanded 2>&1 | tee shots/test.log
+          SHOTS_ONLY=none SHOTS_DIR=$PWD/shots flutter test test/board_shots_test.dart --reporter expanded 2>&1 | tee shots/test.log
       - name: Engine tests
         if: always()
         run: flutter test test/studio_chrome_test.dart test/board_test.dart --reporter expanded 2>&1 | tail -80 | tee shots/engine.log

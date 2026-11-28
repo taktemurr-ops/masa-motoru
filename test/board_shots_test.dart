@@ -238,4 +238,20 @@ void main() {
     }
     t.view.reset();
   }, skip: skip, timeout: const Timeout(Duration(minutes: 25)));
+
+  testWidgets('tavla açılış zarı', (t) async {
+    final r = MasaPresets.tavla('oyun-tavla');
+    for (final n in [1, 2, 3]) {
+      final gl = lv(r, n);
+      final st = (gl.puzzle as BoardLevel).start as TavlaState;
+      _log.add('tavla $n start dice=${const TavlaRules().dice(st)} rolled=${st.vars[5]} turn=${st.turn} human=${(gl.puzzle as BoardLevel).human}');
+    }
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(393, 760);
+    final gl = lv(r, 1);
+    await t.pumpWidget(_host(BoardView(key: UniqueKey(), ctx: _ctx(gl), skin: const TavlaSkin())));
+    await _run(t, 5000);
+    await _shot(t, 'tavla_b1_5s');
+    t.view.reset();
+  }, skip: skip);
 }
