@@ -425,7 +425,9 @@ class _BoardViewState extends State<BoardView> {
     final info = _info;
     return LayoutBuilder(builder: (context, cons) {
       final aspect = widget.skin.aspect(s);
-      final maxW = cons.maxWidth - 16, maxH = cons.maxHeight - 120;
+      // Başlık, sıra hapı, durum satırı ve alt düğmeler için yer: yatay tablette
+      // düğmeler tahtanın son sırasının üstüne binmesin.
+      final maxW = cons.maxWidth - 16, maxH = cons.maxHeight - (status.isNotEmpty ? 160 : 140);
       var bw = maxW, bh = bw / aspect;
       if (bh > maxH) {
         bh = maxH;

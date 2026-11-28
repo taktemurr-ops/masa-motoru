@@ -65,6 +65,9 @@ class TavlaSkin extends BoardSkin {
   }
 
   void _die(Canvas c, Rect r, int v, bool used) {
+    // Gölge ve ince kenar: zar çuha üzerinde ve pul yanında da seçilsin.
+    c.drawRRect(RRect.fromRectAndRadius(r.shift(Offset(0, r.height * 0.06)), Radius.circular(r.width * 0.18)), Paint()..color = const Color(0x66000000));
+    c.drawRRect(RRect.fromRectAndRadius(r.inflate(r.width * 0.04), Radius.circular(r.width * 0.2)), Paint()..color = const Color(0xFF2B2E36));
     c.drawRRect(RRect.fromRectAndRadius(r, Radius.circular(r.width * 0.18)), Paint()..color = used ? const Color(0x88FFFFFF) : Colors.white);
     final dot = Paint()..color = const Color(0xFF2B2E36);
     const pos = {
@@ -124,9 +127,10 @@ class TavlaSkin extends BoardSkin {
     }
     // Zarlar: sağ yarının ortası.
     final dice = rules.dice(s);
-    final dw = u * 0.8;
+    // Telefonda da okunsun: en az 1 birim; dört zar sağ yarıya sığar.
+    final dw = u * (dice.length > 2 ? 1.0 : 1.15);
     for (var k = 0; k < dice.length; k++) {
-      _die(c, Rect.fromLTWH(u * 8 + k * (dw + u * 0.2), h / 2 - dw / 2, dw, dw), dice[k], false);
+      _die(c, Rect.fromLTWH(u * 7.6 + k * (dw + u * 0.25), h / 2 - dw / 2, dw, dw), dice[k], false);
     }
   }
 
