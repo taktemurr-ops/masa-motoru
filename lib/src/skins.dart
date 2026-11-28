@@ -234,6 +234,16 @@ class DiscSkin extends BoardSkin {
         drawDisc(c, rect.center, rad, pieces[v], ring: board == DiscBoard.frame);
         if (info.colorBlind) drawMark(c, rect.center, rad, v);
         if (s.last == i) c.drawCircle(rect.center, rad * 0.22, Paint()..color = kHighlight);
+      } else if (v >= 10 && v - 10 < pieces.length) {
+        // Go sayımı: ölü işaretli taş soluk ve çarpılı.
+        drawDisc(c, rect.center, rad, pieces[v - 10].withValues(alpha: 0.38));
+        final x = Paint()
+          ..color = const Color(0xFFE0453A)
+          ..strokeWidth = math.max(2.0, rad * 0.22)
+          ..strokeCap = StrokeCap.round;
+        final d = rad * 0.5;
+        c.drawLine(rect.center + Offset(-d, -d), rect.center + Offset(d, d), x);
+        c.drawLine(rect.center + Offset(d, -d), rect.center + Offset(-d, d), x);
       }
       if (targets.contains(i)) drawTarget(c, rect.center, rad * 0.3);
       if (info.hintTo == i) drawHint(c, rect);

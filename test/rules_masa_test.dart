@@ -424,6 +424,10 @@ void main() {
       rules.apply(s, kPass);
       expect(rules.isOver(s), isFalse);
       rules.apply(s, kPass);
+      expect(rules.marking(s), isTrue); // sayım aşaması
+      rules.apply(s, kPass);
+      expect(rules.isOver(s), isFalse);
+      rules.apply(s, kPass);
       expect(rules.isOver(s), isTrue);
       expect(rules.winner(s), 1);
       final t = board({40: 0});
@@ -439,20 +443,42 @@ void main() {
     });
   });
 
-  group('Go ölü taşlar', () {
+  group('Go ölü taşlar ve sayım', () {
     const rules = GoRules();
-    test('oyun sonunda rakip alanındaki ölü taş kaldırılır, yaşayan duvarlar kalır; Japon sayımı aynı sonucu verir', () {
+    GridState walls() {
       final c = List.filled(81, -1);
       for (var r = 0; r < 9; r++) {
         c[r * 9 + 4] = 0;
         c[r * 9 + 5] = 1;
       }
       c[4 * 9 + 1] = 1; // siyah alanında tek beyaz taş
-      final s = GridState(9, 9, c);
+      return GridState(9, 9, c);
+    }
+
+    test('iki pastan sonra bot ölü taşı işaretler; dokunarak çevrilir; iki onayla kaldırılır; Japon sayımı aynı sonucu verir', () {
+      final s = walls();
       rules.apply(s, kPass);
+      rules.apply(s, kPass);
+      expect(rules.marking(s), isTrue);
+      expect(rules.isOver(s), isFalse);
+      expect(s.cells[37], 11);
+      expect(rules.status(s, 'tr'), contains('Sayım'));
+      expect(rules.area(s), (45, 36)); // ölü işaretli taş sayılmaz
+      // Oyuncu itiraz eder (canlı sayar), sonra yeniden ölü işaretler.
+      rules.apply(s, mv(-1, 37));
+      expect(s.cells[37], 1);
+      rules.apply(s, mv(-1, 37));
+      expect(s.cells[37], 11);
+      // Duvardan bir taşa dokunmak bütün duvarı çevirir.
+      rules.apply(s, mv(-1, 4));
+      expect([for (var r = 0; r < 9; r++) s.cells[r * 9 + 4]].every((v) => v == 10), isTrue);
+      rules.apply(s, mv(-1, 4));
+      expect([for (var r = 0; r < 9; r++) s.cells[r * 9 + 4]].every((v) => v == 0), isTrue);
+      rules.apply(s, kPass);
+      expect(rules.isOver(s), isFalse);
       rules.apply(s, kPass);
       expect(rules.isOver(s), isTrue);
-      expect(s.cells[4 * 9 + 1], -1);
+      expect(s.cells[37], -1);
       expect(s.vars[5], 1);
       for (var r = 0; r < 9; r++) {
         expect(s.cells[r * 9 + 4], 0);
@@ -463,6 +489,29 @@ void main() {
       final (tb, tw) = rules.territoryScore(s);
       expect(tb, 36 + 1);
       expect(tw, 27);
+    });
+
+    test('bot kendi aleyhine işaretlemeye itiraz eder (oyun sürer), doğru işaretlemeyi onaylar', () {
+      final s = walls();
+      rules.apply(s, kPass);
+      rules.apply(s, kPass);
+      // Sıra beyazda (bot): öneri doğru → onay.
+      s.turn = 1;
+      expect(rules.policy(s, 0, SeededRandom(1)), kPass);
+      // Siyah, beyazın canlı duvarını ölü işaretlerse beyaz itiraz eder.
+      rules.apply(s, mv(-1, 5));
+      expect(rules.policy(s, 0, SeededRandom(1)), rules.resumeMove);
+      expect(rules.moves(s), contains(rules.resumeMove));
+      rules.apply(s, rules.resumeMove);
+      expect(rules.marking(s), isFalse);
+      expect(rules.isOver(s), isFalse);
+      expect(s.cells.every((v) => v < 10), isTrue);
+      expect(s.turn, 0);
+      // Arama sayımda yalnız onaylar.
+      final t = walls();
+      rules.apply(t, kPass);
+      rules.apply(t, kPass);
+      expect(rules.searchMoves(t), [kPass]);
     });
   });
 
