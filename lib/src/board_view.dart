@@ -34,8 +34,12 @@ class BoardPaintInfo {
   /// Kuralların kimliği ([BoardRules.id]): aynı çizimi paylaşan oyunlar
   /// kendi tahta/taş rengini seçer (ör. Go, Beşleme, Kapmalı, Altılı Bağ).
   final String gameId;
+
+  /// Arayüz dili (tahtaya yazı çizen oyunlar için, ör. şehir adları).
+  final String lang;
   const BoardPaintInfo({
     this.gameId = '',
+    this.lang = 'en',
     this.selected,
     this.targets = const {},
     this.hintFrom,
@@ -532,6 +536,7 @@ class _BoardViewState extends State<BoardView> {
       canAct: legal.isNotEmpty && !_busy,
       viewer: ctx.spectating ? -1 : (ctx.passAndPlay ? (_isLocal(s.turn) ? s.turn : -1) : _viewer),
       gameId: rules.id,
+      lang: ctx.lang,
     );
   }
 

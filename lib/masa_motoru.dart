@@ -44,3 +44,5 @@ export 'src/tiger_goats.dart';
 export 'src/hidden_ranks.dart';
 export 'src/tile_draft.dart';
 export 'src/card_line.dart';
+export 'src/silk_road.dart';
+export 'src/silk_road_skin.dart';

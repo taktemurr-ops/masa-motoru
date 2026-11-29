@@ -56,6 +56,8 @@ final _cases = [
   _Case('Kızma Birader 2+2 bot', MasaPresets.kizma('oyun-kizma-birader'), 4, 2, (c) => BoardView(ctx: c, skin: const KizmaSkin())),
   _Case('Satranç 2', MasaPresets.chess('oyun-satranc'), 2, 2, (c) => BoardView(ctx: c, skin: const ChessSkin())),
   _Case('Emlak Ticareti 3', MasaPresets.property('oyun-emlak-ticareti'), 3, 3, (c) => BoardView(ctx: c, skin: const PropertySkin())),
+  _Case('İpek Yolu 2+1 bot', MasaPresets.silkRoad('oyun-ipek-yolu-tuccarlari'), 3, 2, (c) => BoardView(ctx: c, skin: const SilkRoadSkin())),
+  _Case('İpek Yolu 4', MasaPresets.silkRoad('oyun-ipek-yolu-tuccarlari'), 4, 4, (c) => BoardView(ctx: c, skin: const SilkRoadSkin())),
 ];
 
 /// Masadaki istemcilerin ekranları (yan yana); null: uygulaması kapalı.
