@@ -1,0 +1,42 @@
+name: AR masa görüntüleri (geçici)
+on:
+  push:
+    branches: [ek6-ar-shots]
+permissions:
+  contents: read
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.9"
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: SHOTS_DIR=$PWD/shots flutter test test/ar_board_test.dart --plain-name "görüntü dosyaları"
+      - name: Başsız Chrome ile 3B önizleme
+        run: |
+          cd shots
+          python3 -m http.server 8765 >/dev/null 2>&1 &
+          sleep 1
+          for d in */; do
+            d=${d%/}
+            google-chrome --headless=new --no-sandbox --use-angle=swiftshader --enable-unsafe-swiftshader --window-size=720,900 --virtual-time-budget=4000 --screenshot=$PWD/$d.png "http://127.0.0.1:8765/$d/index.html?still" || true
+            ls -la $d $d.png || true
+          done
+      - name: Görüntüleri günlüğe yaz
+        run: |
+          pip install pillow >/dev/null
+          python3 - <<'PY'
+          import base64, glob, io, os
+          from PIL import Image
+          for f in sorted(glob.glob('shots/*.png')):
+              im = Image.open(f).convert('RGB'); im.thumbnail((600, 600))
+              b = io.BytesIO(); im.save(b, 'JPEG', quality=72)
+              print('SHOT|%s|%s' % (os.path.basename(f)[:-4], base64.b64encode(b.getvalue()).decode()))
+          for f in sorted(glob.glob('shots/*/scene.glb'))[:1]:
+              print('GLB|%s|%s' % (f, base64.b64encode(open(f,'rb').read()).decode()))
+          PY
