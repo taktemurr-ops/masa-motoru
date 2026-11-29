@@ -433,6 +433,14 @@ class _BoardViewState extends State<BoardView> {
     _advance();
   }
 
+  /// Testler (görüntü denetimi): sıradaki yerel koltuğun ilk tahta hamlesini oynar.
+  @visibleForTesting
+  void debugPlayFirst() {
+    final l = _legal;
+    if (l.isEmpty || _busy || _ended) return;
+    _play(l.firstWhere((m) => rules.moveLabel(m, ctx.lang) == null, orElse: () => l.first));
+  }
+
   void _doUndo() {
     if (_undo.isEmpty || _busy || _ended || _match != null || _clock != null) return;
     setState(() {
