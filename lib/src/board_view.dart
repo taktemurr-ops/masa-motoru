@@ -8,6 +8,7 @@ import 'package:studio_core/app/services/audio.dart';
 import 'package:studio_core/app/turn_clock.dart';
 import 'package:studio_core/core/net_texts.dart';
 import 'package:studio_core/core/game_rules.dart';
+import 'package:studio_core/core/level_plan.dart';
 import 'package:studio_core/core/rng.dart';
 import 'package:studio_core/core/strings.dart';
 
@@ -105,6 +106,22 @@ class _BoardViewState extends State<BoardView> {
   PlayContext get ctx => widget.ctx;
   BoardRules get rules => level.rules;
 
+  // ---- Arkadaşla oyun kurulumu (Satranç960, katlama küpü) ve satranç saati --
+  bool _setup = false;
+  List<int> _picks = const [];
+  int _clockPick = 0; // 0 süresiz, sonra kClockPresets sırası
+  ClockSpec? _clock;
+  final List<int> _clockMs = [0, 0];
+  int _clockPly = 0;
+  int? _flagged; // süresi biten koltuk
+  Timer? _clockT;
+
+  /// Oturum içinde son kurulum seçimleri (yeni oyunda önceden seçili gelir).
+  static final Map<String, (List<int>, int)> _lastSetup = {};
+
+  bool get _wantsSetup =>
+      ctx.spec.mode == GameModeId.versus && ctx.match == null && ctx.resume['snap'] == null && (rules.setupOptions.isNotEmpty || rules.clockable);
+
   // ---- Koltuklar: bu cihaz, yapay zekâ ya da çevrimiçi rakip ----------------
   StreamSubscription<(int, String)>? _sub;
   final List<(int, String)> _inbox = [];
@@ -130,7 +147,17 @@ class _BoardViewState extends State<BoardView> {
 
   /// Zar gibi şans olayları: çevrimiçide herkes aynı sonucu görür.
   SeededRandom get _chance => _match != null ? SeededRandom(mixSeed([_match!.seed, s.ply, 7])) : r;
-  bool get _over => rules.isOver(s) || s.ply >= rules.maxPly;
+  bool get _over => _flagged != null || rules.isOver(s) || s.ply >= rules.maxPly;
+
+  /// Kazanan (saat düştüyse saat kuralıyla).
+  int get _winnerNow => _flagged != null ? rules.flagWinner(s, _flagged!) : rules.winner(s);
+
+  Outcome _outcome(int seat) {
+    if (_flagged == null) return outcomeFor(rules, s, seat);
+    final w = _winnerNow;
+    if (w < 0) return Outcome.draw;
+    return w == seat || rules.sameSide(w, seat) ? Outcome.win : Outcome.loss;
+  }
 
   @override
   void initState() {
@@ -141,6 +168,19 @@ class _BoardViewState extends State<BoardView> {
     _seconds = (ctx.resume['secs'] as num?)?.toInt() ?? 0;
     _hints = (ctx.resume['hints'] as num?)?.toInt() ?? 0;
     r = SeededRandom(mixSeed([level.seed, 31, _seconds]));
+    final clk = ctx.resume['clk'];
+    if (clk is List && clk.length == 4) {
+      _clock = ClockSpec((clk[0] as num).toInt(), (clk[1] as num).toInt());
+      _clockMs[0] = (clk[2] as num).toInt();
+      _clockMs[1] = (clk[3] as num).toInt();
+      _clockPly = s.ply;
+      _startClock();
+    } else if (_wantsSetup) {
+      _setup = true;
+      final last = _lastSetup[rules.id];
+      _picks = last != null && last.$1.length == rules.setupOptions.length ? List.of(last.$1) : List.filled(rules.setupOptions.length, 0);
+      _clockPick = last?.$2 ?? 0;
+    }
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!_ended && mounted) setState(() => _seconds++);
     });
@@ -157,12 +197,69 @@ class _BoardViewState extends State<BoardView> {
         if (mounted && !_ended && e.$1 == s.turn && _isLocal(s.turn) && !_busy && !rules.needsChance(s)) _advance();
       });
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) => _advance());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_setup) _advance();
+    });
+  }
+
+  /// Kurulum bitti: başlangıç durumu ve saat kurulur, oyun başlar.
+  void _startGame() {
+    _lastSetup[rules.id] = (List.of(_picks), _clockPick);
+    setState(() {
+      s = rules.setupStart(s, List.of(_picks), SeededRandom(mixSeed([level.seed, 960, ctx.spec.seed])));
+      _clock = _clockPick <= 0 ? null : kClockPresets[_clockPick - 1];
+      if (_clock != null) {
+        _clockMs[0] = _clockMs[1] = _clock!.baseSeconds * 1000;
+        _clockPly = s.ply;
+      }
+      _setup = false;
+    });
+    if (_clock != null) _startClock();
+    _persist();
+    _advance();
+  }
+
+  static const _tickMs = 200;
+
+  void _startClock() {
+    _clockT?.cancel();
+    _clockT = Timer.periodic(const Duration(milliseconds: _tickMs), (_) => _tickClock());
+  }
+
+  void _tickClock() {
+    final c = _clock;
+    if (!mounted || c == null || _ended || _flagged != null || _setup) return;
+    // Yapılan hamleler için ek süre (Fischer); beyaz 0. yarım hamlede oynar.
+    while (_clockPly < s.ply) {
+      _clockMs[_clockPly % 2] += c.incrementSeconds * 1000;
+      _clockPly++;
+    }
+    if (rules.isOver(s) || s.ply >= rules.maxPly) return;
+    final side = s.turn;
+    _clockMs[side] -= _tickMs;
+    if (_clockMs[side] <= 0) {
+      _clockMs[side] = 0;
+      setState(() {
+        _flagged = side;
+        _flash = _t(_tTimeUp);
+      });
+      _turn.stop();
+      _end();
+      return;
+    }
+    setState(() {});
+  }
+
+  String _fmtClock(int ms) {
+    if (ms < 20000) return '${ms ~/ 1000}.${(ms % 1000) ~/ 100}';
+    final sec = (ms + 999) ~/ 1000;
+    return '${sec ~/ 60}:${(sec % 60).toString().padLeft(2, '0')}';
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _clockT?.cancel();
     _sub?.cancel();
     _turn.dispose();
     super.dispose();
@@ -208,7 +305,12 @@ class _BoardViewState extends State<BoardView> {
     return null;
   }
 
-  void _persist() => ctx.saveResume({'snap': s.serialize(), 'secs': _seconds, 'hints': _hints});
+  void _persist() => ctx.saveResume({
+        'snap': s.serialize(),
+        'secs': _seconds,
+        'hints': _hints,
+        if (_clock != null) 'clk': [_clock!.baseSeconds, _clock!.incrementSeconds, _clockMs[0], _clockMs[1]],
+      });
 
   List<int> get _legal => !_over && _isLocal(s.turn) && !rules.needsChance(s) ? rules.moves(s) : const [];
 
@@ -285,6 +387,10 @@ class _BoardViewState extends State<BoardView> {
     if (legal.isEmpty) return;
     int? pick;
     if (_selected != null) {
+      final alt = rules.tapMove(s, _selected!, cell);
+      if (alt != null && legal.contains(alt)) pick = alt;
+    }
+    if (_selected != null && pick == null) {
       for (final m in legal) {
         if (mvFrom(m) == _selected && mvTo(m) == cell) {
           pick = m;
@@ -328,7 +434,7 @@ class _BoardViewState extends State<BoardView> {
   }
 
   void _doUndo() {
-    if (_undo.isEmpty || _busy || _ended || _match != null) return;
+    if (_undo.isEmpty || _busy || _ended || _match != null || _clock != null) return;
     setState(() {
       s = rules.parse(_undo.removeLast());
       _undos++;
@@ -344,6 +450,19 @@ class _BoardViewState extends State<BoardView> {
     final m = await compute(_runAi, _AiJob(rules, s.serialize(), math.max(3, level.opp.depth + 1), 30000, 0, 5));
     if (!mounted) return;
     _hints++;
+    final special = rules.moveLabel(m, ctx.lang);
+    if (special != null) {
+      // Düğmeyle oynanan hamle (ör. katla): öneri yazıyla gösterilir.
+      setState(() {
+        _busy = false;
+        _flash = '→ $special';
+      });
+      Future<void>.delayed(const Duration(milliseconds: 1800), () {
+        if (mounted && _flash == '→ $special') setState(() => _flash = null);
+      });
+      _persist();
+      return;
+    }
     setState(() {
       _busy = false;
       _hintFrom = mvFrom(m) >= 0 ? mvFrom(m) : null;
@@ -357,8 +476,9 @@ class _BoardViewState extends State<BoardView> {
     if (_ended) return;
     _ended = true;
     _timer?.cancel();
+    _clockT?.cancel();
     if (_multi) {
-      final w = rules.winner(s);
+      final w = _winnerNow;
       final me = _viewer;
       final iWon = _match != null ? w >= 0 && rules.sameSide(w, me) : w >= 0;
       ctx.sfx(iWon ? Sfx.win : Sfx.lose);
@@ -373,9 +493,9 @@ class _BoardViewState extends State<BoardView> {
       ));
       return;
     }
-    final won = level.goalMet(s);
+    final o = _outcome(level.human);
+    final won = _flagged == null ? level.goalMet(s) : (level.goal == BoardGoal.win ? o == Outcome.win : o != Outcome.loss);
     ctx.sfx(won ? Sfx.win : Sfx.lose);
-    final o = outcomeFor(rules, s, level.human);
     ctx.finish(RoundResult(
       won: won,
       score: won ? math.max(50, 400 + level.difficulty * 60 - _moves * 2 - _hints * 40) : (o == Outcome.draw ? 60 : 10),
@@ -413,7 +533,63 @@ class _BoardViewState extends State<BoardView> {
   @override
   Widget build(BuildContext context) => StudioChrome(child: Builder(builder: _build));
 
+  Widget _setupPanel(BuildContext context) {
+    final opts = rules.setupOptions;
+    Widget group(List<String> title, List<String> labels, int sel, void Function(int) pick) => Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(_t(title), style: const TextStyle(color: kStudioTextDim, fontWeight: FontWeight.w700, fontSize: 13)),
+            const SizedBox(height: 6),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (var i = 0; i < labels.length; i++)
+                StudioChoice(label: labels[i], selected: sel == i, onPressed: () => setState(() => pick(i))),
+            ]),
+          ]),
+        );
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: StudioPanel(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              StudioSheetTitle(_t(_tSetup), icon: Icons.tune_rounded),
+              for (var k = 0; k < opts.length; k++)
+                group(opts[k].title, [for (final c in opts[k].choices) _t(c)], _picks[k], (i) => _picks[k] = i),
+              if (rules.clockable)
+                group(_tClock, [
+                  _t(_tNoClock),
+                  for (final c in kClockPresets) '${c.label} ${_t(const [_tBullet, _tBlitz, _tRapid][c.category])}',
+                ], _clockPick, (i) => _clockPick = i),
+              const SizedBox(height: 16),
+              StudioButton.hot(label: _t(_tStartGame), onPressed: _startGame),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _clockRow() {
+    Widget one(int seat) {
+      final live = !_over && s.turn == seat;
+      final low = _clockMs[seat] < 20000;
+      return StudioChoice(
+        icon: Icons.timer_outlined,
+        selected: live,
+        hinted: live && low,
+        label: '${_multi ? ctx.seatName(seat) : (seat == level.human ? _t(_tYou) : _t(_tRival))}  ${_fmtClock(_clockMs[seat])}',
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 4, children: [one(1), one(0)]),
+    );
+  }
+
   Widget _build(BuildContext context) {
+    if (_setup) return _setupPanel(context);
     final status = rules.status(s, ctx.lang);
     final myTurn = _isLocal(s.turn) && !_over;
     // Oyun bitince sıra hapı sonucu gösterir ("Rakip düşünüyor"da kalmaz).
@@ -421,7 +597,7 @@ class _BoardViewState extends State<BoardView> {
         ? null
         : ctx.passAndPlay
             ? _t(_tGameOver)
-            : switch (outcomeFor(rules, s, _viewer)) {
+            : switch (_outcome(_viewer)) {
                 Outcome.win => _t(_tWonIt),
                 Outcome.loss => _t(_tLostIt),
                 Outcome.draw => _t(_tDrawIt),
@@ -437,7 +613,7 @@ class _BoardViewState extends State<BoardView> {
       final aspect = widget.skin.aspect(s);
       // Başlık, sıra hapı, durum satırı ve alt düğmeler için yer: yatay tablette
       // düğmeler tahtanın son sırasının üstüne binmesin.
-      final maxW = cons.maxWidth - 16, maxH = cons.maxHeight - (status.isNotEmpty ? 160 : 140);
+      final maxW = cons.maxWidth - 16, maxH = cons.maxHeight - (status.isNotEmpty ? 160 : 140) - (_clock != null ? 44 : 0);
       var bw = maxW, bh = bw / aspect;
       if (bh > maxH) {
         bh = maxH;
@@ -490,6 +666,7 @@ class _BoardViewState extends State<BoardView> {
             ),
           ]),
         ),
+        if (_clock != null) _clockRow(),
         if (status.isNotEmpty)
           Padding(
               padding: const EdgeInsets.only(top: 4),
@@ -515,6 +692,12 @@ class _BoardViewState extends State<BoardView> {
             if (_match == null)
               StudioRoundAction(
                   onPressed: _undo.isNotEmpty && !_busy && !_ended ? _doUndo : null, icon: Icons.undo, tooltip: ctx.t('undo')),
+            for (final m in _legal)
+              if (rules.moveLabel(m, ctx.lang) case final lab?)
+                StudioChoice(
+                    icon: Icons.casino_rounded,
+                    onPressed: _busy || _ended ? null : () => _play(m),
+                    label: lab),
             if (_legal.length > 1 && _legal.contains(kPass))
               StudioChoice(
                   icon: Icons.skip_next_rounded,
@@ -562,3 +745,12 @@ const _tPass = ['Pas', 'Pass', 'Passen', 'Pasar', 'Passer', 'تمرير', 'پا�
 const _tGoalWin = ['Oyunu kazan', 'Win the game', 'Gewinne die Partie', 'Gana la partida', 'Gagnez la partie', 'اربح المباراة', 'بازی را ببر', 'נצחו במשחק', 'کھیل جیتیں', 'Выиграйте партию', 'Виграйте партію', 'Wygraj partię', 'Vyhraj partii', 'Câștigă partida', 'Nyerd meg a játszmát', 'Κέρδισε την παρτίδα', 'Vinci la partita', 'Vença a partida', 'Win de partij', 'Vinn partiet', 'Vind spillet', 'Vinn partiet', 'Voita peli', '対局に勝とう', '게임에서 이기세요', '赢得对局', 'खेल जीतें', 'খেলায় জিতুন', 'Menangkan permainan', 'Menangi permainan', 'ชนะเกมนี้', 'Thắng ván đấu', 'Manalo sa laro'];
 const _tGoalNotLose = ['Kaybetme (berabere de olur)', "Don't lose (a draw counts)", 'Verliere nicht (Remis zählt)', 'No pierdas (el empate vale)', 'Ne perdez pas (la nulle compte)', 'لا تخسر (التعادل يُحتسب)', 'نباز (مساوی هم قبول است)', 'אל תפסידו (תיקו נחשב)', 'ہاریں نہیں (برابری بھی چلے گی)', 'Не проиграйте (ничья засчитывается)', 'Не програйте (нічия зараховується)', 'Nie przegraj (remis się liczy)', 'Neprohraj (remíza se počítá)', 'Nu pierde (egalul contează)', 'Ne veszíts (a döntetlen is jó)', 'Μη χάσεις (μετρά και η ισοπαλία)', 'Non perdere (vale il pareggio)', 'Não perca (empate vale)', 'Verlies niet (gelijkspel telt)', 'Förlora inte (oavgjort räknas)', 'Tab ikke (uafgjort tæller)', 'Ikke tap (uavgjort teller)', 'Älä häviä (tasapeli kelpaa)', '負けないこと（引き分けも可）', '지지 마세요 (무승부도 인정)', '不输即可（平局也算）', 'हारें नहीं (बराबरी भी चलेगी)', 'হারবেন না (ড্র-ও চলবে)', 'Jangan kalah (seri juga dihitung)', 'Jangan kalah (seri pun dikira)', 'อย่าแพ้ (เสมอก็นับ)', 'Đừng thua (hòa cũng tính)', 'Huwag matalo (bilang ang tabla)'];
 const _tYou = ['Sen', 'You', 'Du', 'Tú', 'Vous', 'أنت', 'شما', 'אתם', 'آپ', 'Вы', 'Ви', 'Ty', 'Ty', 'Tu', 'Te', 'Εσύ', 'Tu', 'Você', 'Jij', 'Du', 'Du', 'Du', 'Sinä', 'あなた', '나', '你', 'आप', 'আপনি', 'Kamu', 'Anda', 'คุณ', 'Bạn', 'Ikaw'];
+const _tSetup = ['Oyun ayarları', 'Game settings', 'Spieleinstellungen', 'Ajustes de la partida', 'Réglages de la partie', 'إعدادات اللعبة', 'تنظیمات بازی', 'הגדרות משחק', 'کھیل کی ترتیبات', 'Настройки партии', 'Налаштування партії', 'Ustawienia gry', 'Nastavení hry', 'Setările jocului', 'Játékbeállítások', 'Ρυθμίσεις παιχνιδιού', 'Impostazioni partita', 'Configurações da partida', 'Spelinstellingen', 'Spelinställningar', 'Spilindstillinger', 'Spillinnstillinger', 'Pelin asetukset', 'ゲーム設定', '게임 설정', '对局设置', 'खेल सेटिंग', 'খেলার সেটিংস', 'Pengaturan permainan', 'Tetapan permainan', 'ตั้งค่าเกม', 'Cài đặt ván', 'Setting ng laro'];
+const _tClock = ['Satranç saati', 'Chess clock', 'Schachuhr', 'Reloj de ajedrez', "Pendule d'échecs", 'ساعة الشطرنج', 'ساعت شطرنج', 'שעון שחמט', 'شطرنج گھڑی', 'Шахматные часы', 'Шаховий годинник', 'Zegar szachowy', 'Šachové hodiny', 'Ceas de șah', 'Sakkóra', 'Σκακιστικό ρολόι', 'Orologio', 'Relógio de xadrez', 'Schaakklok', 'Schackklocka', 'Skakur', 'Sjakklokke', 'Shakkikello', '対局時計', '체스 시계', '棋钟', 'शतरंज घड़ी', 'দাবা ঘড়ি', 'Jam catur', 'Jam catur', 'นาฬิกาหมากรุก', 'Đồng hồ cờ', 'Orasan ng chess'];
+const _tNoClock = ['Süresiz', 'No clock', 'Ohne Uhr', 'Sin reloj', 'Sans pendule', 'بلا ساعة', 'بدون ساعت', 'ללא שעון', 'بغیر گھڑی', 'Без часов', 'Без годинника', 'Bez zegara', 'Bez hodin', 'Fără ceas', 'Óra nélkül', 'Χωρίς ρολόι', 'Senza orologio', 'Sem relógio', 'Zonder klok', 'Utan klocka', 'Uden ur', 'Uten klokke', 'Ei kelloa', '時間なし', '시간 제한 없음', '不计时', 'बिना घड़ी', 'ঘড়ি ছাড়া', 'Tanpa jam', 'Tanpa jam', 'ไม่จับเวลา', 'Không giờ', 'Walang orasan'];
+const _tBullet = ['Bullet', 'Bullet', 'Bullet', 'Bala', 'Bullet', 'رصاصة', 'بولت', 'בולט', 'بلٹ', 'Пуля', 'Куля', 'Bullet', 'Bullet', 'Bullet', 'Bullet', 'Bullet', 'Bullet', 'Bullet', 'Bullet', 'Bullet', 'Bullet', 'Bullet', 'Bullet', 'ブレット', '불릿', '超快棋', 'बुलेट', 'বুলেট', 'Bullet', 'Bullet', 'บุลเล็ต', 'Cờ chớp', 'Bullet'];
+const _tBlitz = ['Yıldırım', 'Blitz', 'Blitz', 'Blitz', 'Blitz', 'خاطف', 'برق‌آسا', 'בזק', 'بلٹز', 'Блиц', 'Бліц', 'Błyskawiczne', 'Bleskové', 'Blitz', 'Villám', 'Μπλιτς', 'Lampo', 'Blitz', 'Snelschaak', 'Blixt', 'Lyn', 'Lyn', 'Salamashakki', '早指し', '블리츠', '快棋', 'ब्लिट्ज़', 'ব্লিৎজ', 'Kilat', 'Kilat', 'บลิตซ์', 'Cờ nhanh', 'Blitz'];
+const _tRapid = ['Hızlı', 'Rapid', 'Schnellschach', 'Rápidas', 'Rapide', 'سريع', 'سریع', 'מהיר', 'تیز', 'Рапид', 'Рапід', 'Szybkie', 'Rapid', 'Rapid', 'Rapid', 'Γρήγορο', 'Rapid', 'Rápido', 'Rapid', 'Snabbschack', 'Hurtig', 'Hurtig', 'Pikashakki', '早碁型', '래피드', '快速棋', 'रैपिड', 'র‍্যাপিড', 'Cepat', 'Pantas', 'แรพิด', 'Cờ nhanh 15', 'Rapid'];
+const _tStartGame = ['Başla', 'Start', 'Los', 'Empezar', 'Commencer', 'ابدأ', 'شروع', 'התחל', 'شروع کریں', 'Начать', 'Почати', 'Zacznij', 'Začít', 'Începe', 'Kezdés', 'Ξεκίνα', 'Inizia', 'Começar', 'Begin', 'Starta', 'Start', 'Start', 'Aloita', '開始', '시작', '开始', 'शुरू करें', 'শুরু করো', 'Mulai', 'Mula', 'เริ่ม', 'Bắt đầu', 'Simulan'];
+const _tTimeUp = ['Süre bitti', 'Time is up', 'Zeit abgelaufen', 'Se acabó el tiempo', 'Temps écoulé', 'انتهى الوقت', 'وقت تمام شد', 'הזמן נגמר', 'وقت ختم', 'Время вышло', 'Час вийшов', 'Koniec czasu', 'Čas vypršel', 'Timpul a expirat', 'Lejárt az idő', 'Τέλος χρόνου', 'Tempo scaduto', 'Tempo esgotado', 'Tijd is om', 'Tiden är ute', 'Tiden er gået', 'Tiden er ute', 'Aika loppui', '時間切れ', '시간 종료', '超时', 'समय समाप्त', 'সময় শেষ', 'Waktu habis', 'Masa tamat', 'หมดเวลา', 'Hết giờ', 'Ubos na ang oras'];
+const _tRival = ['Rakip', 'Opponent', 'Gegner', 'Rival', 'Adversaire', 'الخصم', 'حریف', 'יריב', 'حریف', 'Соперник', 'Суперник', 'Rywal', 'Soupeř', 'Adversar', 'Ellenfél', 'Αντίπαλος', 'Avversario', 'Rival', 'Tegenstander', 'Motståndare', 'Modstander', 'Motstander', 'Vastustaja', '相手', '상대', '对手', 'विरोधी', 'প্রতিপক্ষ', 'Lawan', 'Lawan', 'คู่แข่ง', 'Đối thủ', 'Kalaban'];

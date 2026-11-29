@@ -125,6 +125,59 @@ class ChessRules extends BoardRules<GridState> {
     return b;
   }
 
+  // ---------------------------------------------------------------- kurulum
+
+  /// Arkadaşla oyunda başlangıç: klasik ya da Satranç960 (FIDE Satranç
+  /// Kuralları, Kılavuz III: Chess960). Saat görünümde seçilir.
+  @override
+  List<BoardOption> get setupOptions =>
+      variant == ChessVariant.standard ? const [BoardOption('start', _tStart, [_tClassic, _t960])] : const [];
+
+  @override
+  GridState setupStart(GridState start, List<int> picks, SeededRandom r) {
+    if (picks.isEmpty || picks[0] != 1 || variant != ChessVariant.standard) return start;
+    // 960 dizilişi standart kurallarla oynanır: rok sütunları vars[6]'da.
+    return const ChessRules(ChessVariant.chess960).initial(r);
+  }
+
+  @override
+  bool get clockable => variant == ChessVariant.standard || variant == ChessVariant.chess960;
+
+  /// Süresi biten kaybeder; ancak rakibin mat edecek taşı yoksa (yalnız şah ya
+  /// da şah + tek fil/at) berabere (FIDE Satranç Kuralları 6.9).
+  @override
+  int flagWinner(GridState s, int flagged) {
+    final o = 1 - flagged;
+    var minor = 0, other = 0;
+    for (final v in s.cells) {
+      if (v < 0 || pieceColor(v) != o) continue;
+      final t = pieceType(v);
+      if (t == cK) continue;
+      if (t == cN || t == cB) {
+        minor++;
+      } else {
+        other++;
+      }
+    }
+    return other == 0 && minor <= 1 ? -1 : o;
+  }
+
+  /// Şahı seçip kendi kalesine dokunmak rok yapar (Satranç960'ta şahın
+  /// varış karesine olağan bir şah hamlesi de gidebildiği için).
+  @override
+  int? tapMove(GridState s, int from, int cell) {
+    if (from < 0 || cell < 0 || cell >= s.cells.length) return null;
+    final k = s.cells[from], r = s.cells[cell];
+    if (pieceType(k) != cK || pieceType(r) != cR || pieceColor(k) != pieceColor(r)) return null;
+    final row = from ~/ 8;
+    if (cell ~/ 8 != row) return null;
+    final side = cell % 8 > from % 8 ? 0 : 1;
+    for (final m in moves(s)) {
+      if (mvFrom(m) == from && mvExtra(m) == 9 + side) return m;
+    }
+    return null;
+  }
+
   bool _in(int c, int r) => c >= 0 && r >= 0 && c < n && r < n;
   int fwd(int p) => p == 0 ? -1 : 1;
 
@@ -517,3 +570,8 @@ class ChessRules extends BoardRules<GridState> {
   @override
   GridState fromJson(Map<String, dynamic> j) => GridState.read(j);
 }
+
+// tr en de es fr ar fa he ur ru uk pl cs ro hu el it pt nl sv da nb fi ja ko zh hi bn id ms th vi fil
+const _tStart = ['Başlangıç dizilişi', 'Starting position', 'Startaufstellung', 'Posición inicial', 'Position de départ', 'وضع البداية', 'چینش آغازین', 'עמדת פתיחה', 'ابتدائی ترتیب', 'Начальная расстановка', 'Початкова розстановка', 'Ustawienie początkowe', 'Výchozí postavení', 'Poziția inițială', 'Kezdőállás', 'Αρχική θέση', 'Posizione iniziale', 'Posição inicial', 'Beginopstelling', 'Utgångsställning', 'Startopstilling', 'Startoppstilling', 'Alkuasema', '初期配置', '시작 배치', '初始布局', 'प्रारंभिक स्थिति', 'শুরুর অবস্থান', 'Posisi awal', 'Kedudukan awal', 'ตำแหน่งเริ่มต้น', 'Thế ban đầu', 'Panimulang ayos'];
+const _tClassic = ['Klasik', 'Classic', 'Klassisch', 'Clásica', 'Classique', 'كلاسيكي', 'کلاسیک', 'קלאסי', 'کلاسیکی', 'Классика', 'Класика', 'Klasyczne', 'Klasické', 'Clasic', 'Klasszikus', 'Κλασική', 'Classica', 'Clássica', 'Klassiek', 'Klassisk', 'Klassisk', 'Klassisk', 'Klassinen', 'クラシック', '클래식', '经典', 'क्लासिक', 'ক্লাসিক', 'Klasik', 'Klasik', 'คลาสสิก', 'Cổ điển', 'Klasiko'];
+const _t960 = ['Satranç960', 'Chess960', 'Schach960', 'Ajedrez960', 'Échecs960', 'شطرنج 960', 'شطرنج ۹۶۰', 'שחמט 960', 'شطرنج 960', 'Шахматы960', 'Шахи960', 'Szachy960', 'Šachy960', 'Șah960', 'Sakk960', 'Σκάκι960', 'Scacchi960', 'Xadrez960', 'Schaken960', 'Schack960', 'Skak960', 'Sjakk960', 'Shakki960', 'チェス960', '체스960', '960象棋', 'शतरंज960', 'দাবা৯৬০', 'Catur960', 'Catur960', 'หมากรุก960', 'Cờ vua 960', 'Chess960'];
