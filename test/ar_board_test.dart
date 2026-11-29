@@ -12,9 +12,6 @@ import 'package:masa_motoru/src/ar_board.dart';
 import 'package:masa_motoru/src/ar_page.dart';
 import 'package:masa_motoru/src/ar_server_io.dart';
 import 'package:masa_motoru/src/ar_view.dart';
-import 'package:masa_motoru/src/chess.dart';
-import 'package:masa_motoru/src/grid_state.dart';
-import 'package:masa_motoru/src/tavla.dart';
 import 'package:studio_core/app/game_api.dart';
 import 'package:studio_core/app/studio_look.dart';
 import 'package:studio_core/core/game_rules.dart';
@@ -138,7 +135,9 @@ void main() {
     t.cells[0] += 1; // oyuncu 1'in bir pulu toplandı
     t.cells[TavlaRules.off1] = 1;
     final sc2 = ArScene.tavla(t);
-    expect(sc2.triangleCount, greaterThan(sc.triangleCount));
+    // Kırık beyaz pul çubukta (beyaz pul sayısı aynı), kırmızının biri toplandı.
+    expect(sc2.parts[const ArColor(0.95, 0.93, 0.86).key]!.vertexCount, 15 * per);
+    expect(sc2.parts[const ArColor(0.42, 0.08, 0.10).key]!.vertexCount, greaterThan(14 * per));
     final (lo, hi) = sc2.bounds();
     expect(hi[0] - lo[0], greaterThan(0.52)); // toplanan pullar tahtanın dışında
   });
@@ -176,7 +175,7 @@ void main() {
     expect(p, contains('immersive-ar'));
     final tr = arPage(title: 'T', lang: 'tr', texts: ArBoard.texts('tr'));
     expect(tr, contains('AR&#39;yi başlat'));
-    expect(tr, isNot(contains('</script><')));
+    expect('<script>'.allMatches(tr).length, 1);
   });
 
   test('33 dil metni', () {
@@ -187,6 +186,8 @@ void main() {
   });
 
   test('yerel sunucu: yalnız 127.0.0.1, anahtarlı yol, doğru türler', () async {
+    // Widget test bağlaması HttpClient'ı sahteler (her istek 400); gerçek istemci.
+    HttpOverrides.global = null;
     final sc = ArScene.chess(_chessStart());
     final glb = sc.toGlb();
     final srv = await ArServer.serve(page: arPage(title: 'T', lang: 'en', texts: ArBoard.texts('en')), glb: glb, usdz: sc.toUsdz);
