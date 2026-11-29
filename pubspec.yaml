@@ -13,8 +13,16 @@ dependencies:
     git:
       url: https://github.com/taktemurr-ops/studio-core
       ref: 2ed882ffe33ab4bcba08c23fdb9014c1372e87d3
+  url_launcher: ^6.3.1
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.gamestudio100.masa_motoru
+        pluginClass: MasaMotoruPlugin
