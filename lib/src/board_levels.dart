@@ -56,7 +56,7 @@ class BoardGameRules extends GameRules<BoardLevel> {
   bool get spectate => true;
   /// Sıra bekletmeli maç yalnız iki kişilik tahtalarda (Satranç, Tavla, Go, Dama…).
   @override
-  bool get asyncPlay => localPlayers == 2;
+  bool get asyncPlay => rulesFor(1).players == 2 && rulesFor(4).players == 2 && rulesFor(10).players == 2;
   @override
   bool get nearbyPlay => true;
 
