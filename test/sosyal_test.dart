@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:masa_motoru/masa_motoru.dart';
 import 'package:studio_core/app/game_api.dart';
 import 'package:studio_core/app/turn_clock.dart';
+import 'package:studio_core/core/game_rules.dart';
 import 'package:studio_core/core/level_plan.dart';
 import 'package:studio_core/online/online.dart';
 import 'package:studio_core/online/online_service.dart';
@@ -40,7 +41,7 @@ PlayContext _ctx(GeneratedLevel gl, OnlineMatchLink link, void Function(RoundRes
 void main() {
   tearDown(() => TurnClock.seconds = 30);
 
-  for (final c in [
+  for (final c in <(String, GameRules, int, int, Widget Function(PlayContext))>[
     ('Tavla', MasaPresets.tavla('oyun-tavla'), 2, 2, (PlayContext x) => BoardView(ctx: x, skin: const TavlaSkin())),
     ('Satranç', MasaPresets.chess('oyun-satranc'), 2, 2, (PlayContext x) => BoardView(ctx: x, skin: const ChessSkin())),
     ('Kızma Birader 2+2 bot', MasaPresets.kizma('oyun-kizma-birader'), 4, 2, (PlayContext x) => BoardView(ctx: x, skin: const KizmaSkin())),
