@@ -123,7 +123,8 @@ class _BoardViewState extends State<BoardView> {
   /// sırası gelen, çevrimiçide bu cihaz.
   int get _viewer {
     final m = _match;
-    if (m != null) return m.mySeat;
+    // İzleyici: tahta 0. koltuğun yönünden; gizli bilgi kimseye açılmaz (viewer -1).
+    if (m != null) return m.mySeat < 0 ? 0 : m.mySeat;
     if (ctx.passAndPlay && _isLocal(s.turn)) return s.turn;
     return _multi ? 0 : level.human;
   }
@@ -208,7 +209,11 @@ class _BoardViewState extends State<BoardView> {
     return null;
   }
 
-  void _persist() => ctx.saveResume({'snap': s.serialize(), 'secs': _seconds, 'hints': _hints});
+  void _persist() {
+    ctx.saveResume({'snap': s.serialize(), 'secs': _seconds, 'hints': _hints});
+    // Sıra bekletmeli maç: sıradaki koltuk bildirilir ("sıra sende").
+    if (_match != null && !_over) ctx.reportTurn(s.turn);
+  }
 
   List<int> get _legal => !_over && _isLocal(s.turn) && !rules.needsChance(s) ? rules.moves(s) : const [];
 
@@ -405,7 +410,7 @@ class _BoardViewState extends State<BoardView> {
       colors: ctx.pieceColors,
       colorBlind: ctx.colorBlind,
       canAct: legal.isNotEmpty && !_busy,
-      viewer: ctx.passAndPlay ? (_isLocal(s.turn) ? s.turn : -1) : _viewer,
+      viewer: ctx.spectating ? -1 : (ctx.passAndPlay ? (_isLocal(s.turn) ? s.turn : -1) : _viewer),
       gameId: rules.id,
     );
   }
