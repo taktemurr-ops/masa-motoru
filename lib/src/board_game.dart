@@ -95,7 +95,58 @@ abstract class BoardRules<S extends BoardState> {
 
   /// Oyun sürerken ekranda gösterilecek kısa durum (skor, taş sayısı…).
   String status(S s, String lang) => '';
+
+  /// Arkadaşla oyunda başlamadan önce seçilen seçenekler.
+  List<BoardOption> get setupOptions => const [];
+
+  /// Seçimlere göre başlangıç durumu ([picks] [setupOptions] sırasıyla).
+  S setupStart(S start, List<int> picks, SeededRandom r) => start;
+
+  /// Satranç saati seçilebilir mi.
+  bool get clockable => false;
+
+  /// [flagged] oyuncunun süresi bitti: kazanan (-1 berabere).
+  int flagWinner(S s, int flagged) => 1 - flagged;
+
+  /// Tahtada karşılığı olmayan özel hamlenin düğme yazısı (ör. katla,
+  /// kabul et); null ise hamle tahtadan oynanır.
+  String? moveLabel(int m, String lang) => null;
+
+  /// Seçili taştan dokunulan kareye özel eşleme (ör. şahı kendi kalesine
+  /// götürmek = rok). null: olağan eşleme.
+  int? tapMove(S s, int from, int cell) => null;
 }
+
+/// Arkadaşla oyun öncesi seçilebilen bir seçenek (ör. Satranç960, katlama
+/// küpü). [title] ve her seçeneğin adı 33 dilde ([Strings.pick] sırası).
+class BoardOption {
+  final String id;
+  final List<String> title;
+  final List<List<String>> choices;
+  const BoardOption(this.id, this.title, this.choices);
+}
+
+/// Satranç saati: başlangıç süresi ve hamle başına eklenen süre (Fischer).
+class ClockSpec {
+  final int baseSeconds, incrementSeconds;
+  const ClockSpec(this.baseSeconds, this.incrementSeconds);
+
+  /// "3+2" gibi kısa yazım.
+  String get label => '${baseSeconds ~/ 60}+$incrementSeconds';
+
+  /// FIDE: oyun başına 60 hamlede toplam süre 10 dakika ya da daha azsa
+  /// yıldırım (blitz), 10–60 dakika arasıysa hızlı (rapid) oyun (FIDE Satranç
+  /// Kuralları, Ek A ve B). 3 dakikanın altı halk arasında "bullet".
+  int get category {
+    final total = baseSeconds + 60 * incrementSeconds;
+    if (total < 180) return 0; // bullet
+    if (total <= 600) return 1; // blitz
+    return 2; // rapid
+  }
+}
+
+/// Seçilebilen saat ayarları (popüler çevrimiçi satranç sitelerindeki gibi).
+const kClockPresets = [ClockSpec(60, 0), ClockSpec(180, 2), ClockSpec(300, 3), ClockSpec(600, 5), ClockSpec(900, 10)];
 
 /// Ortak sonuç: [player] kazandı mı, berabere mi.
 enum Outcome { win, draw, loss }

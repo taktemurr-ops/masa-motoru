@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:studio_core/core/rng.dart';
+import 'package:studio_core/core/strings.dart';
 
 import 'board_game.dart';
 import 'grid_state.dart';
@@ -15,6 +18,9 @@ import 'grid_state.dart';
 /// başlangıç noktasından yalnızca bir pul çıkabilir.
 enum TavlaVariant { tavla, plakoto, fevga, hyper, nack, race, narde }
 
+/// Katlama küpü hamleleri (tahta karesi değil; düğmeyle oynanır).
+const kTavlaRoll = 1020, kTavlaDouble = 1021, kTavlaTake = 1019, kTavlaDrop = 1018;
+
 class TavlaState extends GridState {
   /// Plakoto: noktada altta sıkışmış rakip pulun sahibi (+1: oyuncu 0, -1: oyuncu 1, 0 yok).
   final List<int> pins;
@@ -23,13 +29,34 @@ class TavlaState extends GridState {
   @override
   TavlaState copy() => copyBase(TavlaState(List.of(cells), List.of(vars), List.of(pins)));
 
+  // Katlama küpü (pins 27..30): 27 küp oyunda mı, 28 küp üssü (değer 2^n),
+  // 29 sahibi (0 ortada, 1 oyuncu 0, 2 oyuncu 1), 30 durum (0 karar
+  // bekliyor, 1 katlama önerildi, 2 bu tur zar atmaya karar verildi).
+  bool get cubeOn => pins.length > 30 && pins[27] == 1;
+  int get cubeValue => cubeOn ? 1 << pins[28] : 1;
+  int get cubeOwner => cubeOn ? pins[29] - 1 : -1;
+  bool get cubeOffered => cubeOn && pins[30] == 1;
+
   @override
   Map<String, Object?> toJson() => {...super.toJson(), 'pn': pins};
 }
 
+/// Katlama küpü (cube; WBF/USBGF tavla kuralları, bkz. bkgm.com/rules.html):
+/// sırası gelen oyuncu zar atmadan önce, küp ortadaysa ya da kendisindeyse
+/// oyunun değerini ikiye katlamayı önerebilir. Rakip kabul ederse küp iki
+/// katına çıkar ve kabul edenin olur (yalnız o yeniden katlayabilir); reddederse
+/// oyunu küpün o anki değeriyle kaybeder. Oyun sonunda kazanılan puan: küp ×
+/// (1 tek, 2 mars, 3 katmerli mars). En çok 64.
 class TavlaRules extends BoardRules<TavlaState> {
   final TavlaVariant variant;
-  const TavlaRules([this.variant = TavlaVariant.tavla]);
+
+  /// Küp oyunda mı (yeni oyunun başlangıç durumu için). Arkadaşla oyunda
+  /// kurulum ekranından da açılır ([setupStart]).
+  final bool cube;
+  const TavlaRules([this.variant = TavlaVariant.tavla, this.cube = false]);
+
+  /// Küp kurallarının geçerli olduğu çeşitler (vurmalı tavla ailesi).
+  bool get cubeAllowed => hits;
 
   @override
   String get id => 'tavla-${variant.name}';
@@ -103,7 +130,8 @@ class TavlaRules extends BoardRules<TavlaState> {
           c[23 - pts[i]] = -n[i];
         }
     }
-    final s = TavlaState(c, List.filled(8, 0), List.filled(27, 0));
+    final s = TavlaState(c, List.filled(8, 0), List.filled(31, 0));
+    if (cube && cubeAllowed) s.pins[27] = 1;
     // İlk atış: zarlar eşit gelmezse büyük atan başlar (zarlarını kullanır).
     var a = 0, b = 0;
     while (a == b) {
@@ -135,7 +163,24 @@ class TavlaRules extends BoardRules<TavlaState> {
   }
 
   @override
-  bool needsChance(TavlaState s) => !isOver(s) && s.vars[5] == 0;
+  bool needsChance(TavlaState s) => !isOver(s) && s.vars[5] == 0 && !_cubeDecision(s);
+
+  /// Sırası gelen oyuncu katlayabilir mi (zar atmadan önce).
+  bool canDouble(TavlaState s) =>
+      s.cubeOn && !isOver(s) && s.vars[5] == 0 && s.pins[30] == 0 && (s.cubeOwner < 0 || s.cubeOwner == s.turn) && s.pins[28] < 6;
+
+  /// Zar öncesi karar bekleniyor: katla / zar at ya da kabul / pes.
+  bool _cubeDecision(TavlaState s) => canDouble(s) || s.cubeOffered;
+
+  /// Oyunun kazandırdığı puan: küp × kazanç tipi (pes edilirse küp).
+  int points(TavlaState s) => isOver(s) ? s.cubeValue * math.max(1, s.vars[6]) : 0;
+
+  /// Zar atılınca küp kararı sıfırlanır (sıra karşıya geçerken).
+  void _nextTurn(TavlaState s, int p) {
+    s.turn = 1 - p;
+    s.vars[5] = 0;
+    if (s.pins.length > 30 && s.pins[30] == 2) s.pins[30] = 0;
+  }
 
   @override
   void applyChance(TavlaState s, SeededRandom r) => _setDice(s, 1 + r.nextInt(6), 1 + r.nextInt(6));
@@ -237,7 +282,10 @@ class TavlaRules extends BoardRules<TavlaState> {
 
   @override
   List<int> moves(TavlaState s) {
-    if (isOver(s) || needsChance(s)) return const [];
+    if (isOver(s)) return const [];
+    if (s.cubeOffered) return const [kTavlaTake, kTavlaDrop];
+    if (canDouble(s)) return const [kTavlaRoll, kTavlaDouble];
+    if (needsChance(s)) return const [];
     final dice = _dice(s);
     if (dice.isEmpty) return const [kPass];
     final need = _maxUse(s, dice.length);
@@ -311,6 +359,10 @@ class TavlaRules extends BoardRules<TavlaState> {
   @override
   void apply(TavlaState s, int m) {
     final p = s.turn;
+    if (m == kTavlaRoll || m == kTavlaDouble || m == kTavlaTake || m == kTavlaDrop) {
+      _cube(s, m);
+      return;
+    }
     s.ply++;
     if (m == kPass) {
       for (var i = 1; i <= 4; i++) {
@@ -350,20 +402,60 @@ class TavlaRules extends BoardRules<TavlaState> {
       return;
     }
     if (_dice(s).isEmpty) {
-      s.turn = 1 - p;
-      s.vars[5] = 0;
+      _nextTurn(s, p);
     } else if (m != kPass && _maxUse(s, 1) == 0) {
       // Kalan zar oynanamıyor: sıra geçer.
       for (var i = 1; i <= 4; i++) {
         s.vars[i] = 0;
       }
-      s.turn = 1 - p;
-      s.vars[5] = 0;
+      _nextTurn(s, p);
     } else if (m == kPass) {
-      s.turn = 1 - p;
-      s.vars[5] = 0;
+      _nextTurn(s, p);
     }
   }
+
+  void _cube(TavlaState s, int m) {
+    final p = s.turn;
+    switch (m) {
+      case kTavlaRoll:
+        s.pins[30] = 2;
+      case kTavlaDouble:
+        s.pins[30] = 1;
+        s.turn = 1 - p; // karşı taraf yanıtlar
+      case kTavlaTake:
+        s.pins[28]++;
+        s.pins[29] = p + 1; // küp kabul edenin
+        s.pins[30] = 2; // katlayan zar atar
+        s.turn = 1 - p;
+      case kTavlaDrop:
+        // Reddeden küpün o anki değeriyle kaybeder (mars sayılmaz).
+        s.pins[30] = 0;
+        s.vars[0] = 1;
+        s.vars[6] = 1;
+        s.vars[7] = 1 - p;
+    }
+  }
+
+  /// Kazanma olasılığının kaba tahmini ([evaluate] → 0..1).
+  double winChance(TavlaState s, int p) => 1 / (1 + math.exp(-evaluate(s, p) / 14));
+
+  /// Küp kararı: önde ve kazanma şansı yüksekse katla; şansı dörtte birin
+  /// altındaysa pes et (WBF/USBGF: kabul için yaklaşık %25 eşiği).
+  int cubeDecision(TavlaState s, double noise, SeededRandom r) {
+    final p = s.turn;
+    final w = winChance(s, p) + (r.nextDouble() - 0.5) * noise * 0.2;
+    if (s.cubeOffered) return w >= 0.25 ? kTavlaTake : kTavlaDrop;
+    return w >= 0.7 && w < 0.95 ? kTavlaDouble : kTavlaRoll;
+  }
+
+  @override
+  String? moveLabel(int m, String lang) => switch (m) {
+        kTavlaRoll => Strings.pick(_tRoll, lang),
+        kTavlaDouble => Strings.pick(_tDouble, lang),
+        kTavlaTake => Strings.pick(_tTake, lang),
+        kTavlaDrop => Strings.pick(_tDrop, lang),
+        _ => null,
+      };
 
   @override
   bool isOver(TavlaState s) => s.vars[0] == 1;
@@ -405,6 +497,7 @@ class TavlaRules extends BoardRules<TavlaState> {
   int? policy(TavlaState s, double noise, SeededRandom r) {
     final ms = moves(s);
     if (ms.length == 1) return ms.first;
+    if (ms.contains(kTavlaRoll) || ms.contains(kTavlaTake)) return cubeDecision(s, noise, r);
     final p = s.turn;
     var best = ms.first;
     var bv = -1e9;
@@ -439,13 +532,46 @@ class TavlaRules extends BoardRules<TavlaState> {
 
   @override
   String status(TavlaState s, String lang) {
-    return '● ${pips(s, 0)}  ·  ○ ${pips(s, 1)}';
+    final base = '● ${pips(s, 0)}  ·  ○ ${pips(s, 1)}';
+    if (!s.cubeOn) return base;
+    final own = s.cubeOwner < 0 ? '' : (s.cubeOwner == 0 ? ' ●' : ' ○');
+    final offer = s.cubeOffered ? '  ·  ${Strings.pick(_tOffered, lang)}' : '';
+    return '$base  ·  ${Strings.pick(_tCube, lang)} ×${s.cubeValue}$own$offer';
+  }
+
+  @override
+  List<BoardOption> get setupOptions => cubeAllowed ? const [BoardOption('cube', _tCube, [_tOff, _tOn])] : const [];
+
+  @override
+  TavlaState setupStart(TavlaState start, List<int> picks, SeededRandom r) {
+    final s = start.copy();
+    if (picks.isNotEmpty && cubeAllowed) {
+      s.pins[27] = picks[0] == 1 ? 1 : 0;
+      s.pins[28] = 0;
+      s.pins[29] = 0;
+      s.pins[30] = 0;
+    }
+    return s;
   }
 
   @override
   TavlaState fromJson(Map<String, dynamic> j) {
-    final s = TavlaState(intList(j['g']), intList(j['v']), intList(j['pn']));
+    final pn = intList(j['pn']);
+    while (pn.length < 31) {
+      pn.add(0);
+    }
+    final s = TavlaState(intList(j['g']), intList(j['v']), pn);
     s.readBase(j);
     return s;
   }
 }
+
+// tr en de es fr ar fa he ur ru uk pl cs ro hu el it pt nl sv da nb fi ja ko zh hi bn id ms th vi fil
+const _tCube = ['Katlama küpü', 'Doubling cube', 'Verdopplungswürfel', 'Cubo doblador', 'Videau', 'مكعب المضاعفة', 'تاس دوبل', 'קוביית הכפלה', 'ڈبلنگ کیوب', 'Кубик удвоения', 'Кубик подвоєння', 'Kostka dublująca', 'Zdvojovací kostka', 'Cubul de dublare', 'Duplázó kocka', 'Κύβος διπλασιασμού', 'Cubo del raddoppio', 'Cubo de dobra', 'Verdubbelingskubus', 'Dubblingstärning', 'Fordoblingsterning', 'Doblingsterning', 'Tuplausnoppa', 'ダブリングキューブ', '더블링 큐브', '加倍骰', 'डबलिंग क्यूब', 'ডাবলিং কিউব', 'Kubus penggandaan', 'Kiub penggandaan', 'ลูกเต๋าทวีคูณ', 'Xúc xắc nhân đôi', 'Doubling cube'];
+const _tOff = ['Kapalı', 'Off', 'Aus', 'No', 'Non', 'إيقاف', 'خاموش', 'כבוי', 'بند', 'Выкл.', 'Вимк.', 'Wył.', 'Vyp.', 'Oprit', 'Ki', 'Off', 'No', 'Não', 'Uit', 'Av', 'Fra', 'Av', 'Pois', 'なし', '끔', '关', 'बंद', 'বন্ধ', 'Mati', 'Mati', 'ปิด', 'Tắt', 'Patay'];
+const _tOn = ['Açık', 'On', 'An', 'Sí', 'Oui', 'تشغيل', 'روشن', 'פעיל', 'آن', 'Вкл.', 'Увімк.', 'Wł.', 'Zap.', 'Pornit', 'Be', 'On', 'Sì', 'Sim', 'Aan', 'På', 'Til', 'På', 'Päällä', 'あり', '켬', '开', 'चालू', 'চালু', 'Nyala', 'Hidup', 'เปิด', 'Bật', 'Bukas'];
+const _tRoll = ['Zar at', 'Roll', 'Würfeln', 'Tirar', 'Lancer', 'ارمِ النرد', 'تاس بریز', 'הטל', 'پانسہ پھینکیں', 'Бросить', 'Кинути', 'Rzuć', 'Hodit', 'Aruncă', 'Dobás', 'Ρίξε', 'Lancia', 'Rolar', 'Gooien', 'Slå', 'Slå', 'Kast', 'Heitä', '振る', '굴리기', '掷骰', 'पासा फेंकें', 'পাশা চালো', 'Lempar', 'Baling', 'ทอย', 'Gieo', 'Ihagis'];
+const _tDouble = ['Katla ×2', 'Double ×2', 'Doppeln ×2', 'Doblar ×2', 'Doubler ×2', 'ضاعف ×2', 'دوبل ×2', 'הכפל ×2', 'دُگنا ×2', 'Удвоить ×2', 'Подвоїти ×2', 'Dubluj ×2', 'Zdvojit ×2', 'Dublează ×2', 'Duplázás ×2', 'Διπλασίασε ×2', 'Raddoppia ×2', 'Dobrar ×2', 'Verdubbel ×2', 'Dubbla ×2', 'Fordobl ×2', 'Doble ×2', 'Tuplaa ×2', 'ダブル ×2', '더블 ×2', '加倍 ×2', 'दोगुना ×2', 'দ্বিগুণ ×2', 'Gandakan ×2', 'Gandakan ×2', 'ทวีคูณ ×2', 'Gấp đôi ×2', 'Doblehin ×2'];
+const _tTake = ['Kabul et', 'Take', 'Annehmen', 'Aceptar', 'Accepter', 'اقبل', 'قبول', 'קבל', 'قبول', 'Принять', 'Прийняти', 'Przyjmij', 'Přijmout', 'Acceptă', 'Elfogad', 'Δέξου', 'Accetta', 'Aceitar', 'Aannemen', 'Ta', 'Tag imod', 'Ta imot', 'Ota vastaan', '受ける', '받기', '接受', 'स्वीकारें', 'গ্রহণ', 'Terima', 'Terima', 'รับ', 'Nhận', 'Tanggapin'];
+const _tDrop = ['Pes et', 'Pass', 'Aufgeben', 'Rendirse', 'Refuser', 'انسحب', 'تسلیم', 'וותר', 'ہار مانیں', 'Сдаться', 'Здатися', 'Poddaj się', 'Vzdát', 'Renunță', 'Felad', 'Παραιτήσου', 'Rinuncia', 'Desistir', 'Opgeven', 'Ge upp', 'Opgiv', 'Gi opp', 'Luovuta', '降りる', '포기', '认输', 'हार मानें', 'হার মানো', 'Menyerah', 'Menyerah', 'ยอมแพ้', 'Bỏ cuộc', 'Sumuko'];
+const _tOffered = ['katlama önerildi', 'double offered', 'Doppel angeboten', 'doble ofrecido', 'videau proposé', 'عُرضت المضاعفة', 'دوبل پیشنهاد شد', 'הוצעה הכפלה', 'ڈبل کی پیشکش', 'предложено удвоение', 'запропоновано подвоєння', 'zaproponowano dublet', 'nabídnuto zdvojení', 'dublare oferită', 'duplázás felajánlva', 'προτάθηκε διπλασιασμός', 'raddoppio offerto', 'dobra oferecida', 'verdubbeling aangeboden', 'dubbling erbjuden', 'fordobling tilbudt', 'dobling tilbudt', 'tuplausta tarjottu', 'ダブルの提案', '더블 제안', '已提议加倍', 'दोगुने का प्रस्ताव', 'দ্বিগুণের প্রস্তাব', 'penggandaan ditawarkan', 'penggandaan ditawarkan', 'เสนอทวีคูณ', 'đã đề nghị gấp đôi', 'inalok ang doble'];
