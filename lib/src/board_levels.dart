@@ -48,8 +48,11 @@ class BoardGameRules extends GameRules<BoardLevel> {
   /// Çevrimiçi kural sürümü: 2 — QA turu (28.11) kural düzeltmeleri (101,
   /// Mahjong, Domino, Satranç tekrarı, Plakoto anne kuralı) eski sürümlerle
   /// aynı masada ayrışmasın.
+  ///
+  /// 3 — EK6: masa sahibinin kurulumu (Satranç960, saat, katlama küpü, tavla
+  /// maçı) maçın ilk kaydı; saat sunucu zamanıyla.
   @override
-  int get onlineVersion => 2;
+  int get onlineVersion => 3;
 
   /// Satranç, Tavla, Go, Dama…: arkadaşın masası izlenir (gizli taşlar
   /// kapalı), sıra bekletmeli arkadaş maçı ve internetsiz yerel ağ masası.

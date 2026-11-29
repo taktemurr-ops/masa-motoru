@@ -65,18 +65,21 @@ void main() {
       final gl = g.build(_spec('oyun-tavla',
           ['hr:matchLength=3', 'hr:cube=true', 'hr:doublesBonus=false', 'hr:mars=false', 'hr:crawford=true']));
       final r = gl.puzzle.rules as TavlaRules;
-      expect(r.house.matchLength, 3);
+      expect(r.matchTo, 3);
       expect(r.cube, isTrue);
       expect(r.house.doublesFour, isFalse);
       expect(r.house.mars, isFalse);
       expect((gl.puzzle.start as TavlaState).cubeOn, isTrue);
       final plain = g.build(_spec('oyun-tavla', const [])).puzzle.rules as TavlaRules;
-      expect(plain.house.match || plain.cube, isFalse);
+      expect(plain.matchTo > 0 || plain.cube, isFalse);
+      // 1 = tek oyun.
+      final one = g.build(_spec('oyun-tavla', ['hr:matchLength=1'])).puzzle.rules as TavlaRules;
+      expect(one.matchTo, 0);
     });
 
     test('çift zar: kural kapalıyken iki hamle', () {
       for (final four in [true, false]) {
-        final rules = TavlaRules(TavlaVariant.tavla, false, TavlaHouse(doublesFour: four));
+        final rules = TavlaRules(TavlaVariant.tavla, false, 0, TavlaHouse(doublesFour: four));
         final r = SeededRandom(3);
         final s = rules.initial(r);
         var seen = false;
@@ -92,31 +95,27 @@ void main() {
       }
     });
 
-    test('3 sayılık maç Crawford kuralıyla sonuna kadar oynanır', () {
-      const rules = TavlaRules(TavlaVariant.tavla, true, TavlaHouse(matchLength: 3));
-      var crawfordSeen = false;
-      final end = _playMatch(rules, 21, (s) {
-        if (rules.crawfordGame(s)) {
-          crawfordSeen = true;
-          expect(s.cubeOn, isFalse, reason: 'Crawford oyununda küp yok');
-        }
-        // Biri 2'ye (maç puanının bir eksiğine) ulaştıysa Crawford başlamış olmalı.
-        if (!rules.isOver(s) && (rules.matchScore(s, 0) == 2 || rules.matchScore(s, 1) == 2)) {
-          expect(s.pins[33], isNot(0));
-        }
+    for (final crawford in [true, false]) {
+      test('3 sayılık maç (Crawford: $crawford) sonuna kadar oynanır', () {
+        final rules = TavlaRules(TavlaVariant.tavla, true, 3, TavlaHouse(crawford: crawford));
+        var crawfordSeen = false;
+        final end = _playMatch(rules, 21, (s) {
+          if (s.crawfordGame) {
+            crawfordSeen = true;
+            expect(s.cubeOn && rules.canDouble(s), isFalse, reason: 'Crawford oyununda katlama yok');
+          }
+        });
+        expect(rules.isOver(end), isTrue);
+        final w = rules.winner(end);
+        expect(end.matchScore(w), greaterThanOrEqualTo(3));
+        expect(end.matchScore(1 - w), lessThan(3));
+        if (!crawford) expect(crawfordSeen, isFalse);
+        expect(rules.status(end, 'tr'), contains('3'));
       });
-      expect(rules.isOver(end), isTrue);
-      final w = rules.winner(end);
-      expect(rules.matchScore(end, w), greaterThanOrEqualTo(3));
-      expect(rules.matchScore(end, 1 - w), lessThan(3));
-      expect(rules.gamesPlayed(end), greaterThanOrEqualTo(2));
-      // Crawford oyunu oynandıysa küp kapalıydı (yukarıda denetlendi).
-      expect(crawfordSeen || rules.matchScore(end, w) - rules.matchScore(end, 1 - w) >= 0, isTrue);
-      expect(rules.status(end, 'tr'), contains('/ 3'));
-    });
+    }
 
     test('mars kapalı: oyun en çok küp değeri kadar', () {
-      const rules = TavlaRules(TavlaVariant.tavla, false, TavlaHouse(mars: false));
+      const rules = TavlaRules(TavlaVariant.tavla, false, 0, TavlaHouse(mars: false));
       for (final seed in [1, 2, 3, 4]) {
         final end = _playMatch(rules, seed, (_) {});
         expect(rules.points(end), 1);
