@@ -410,7 +410,7 @@ class TavlaRules extends BoardRules<TavlaState> {
   /// kala oynanan ilk oyunda katlama yok; sonraki oyunlarda yine var).
   void scoreGame(TavlaState s) {
     final w = s.vars[7];
-    final pts = s.cubeValue * math.max(1, s.vars[6]);
+    final int pts = s.cubeValue * (s.vars[6] < 1 ? 1 : s.vars[6]);
     s.pins[32 + w] += pts;
     if (s.pins[32 + w] >= s.matchTo) return; // maç bitti (vars[0] = 1 kalır)
     if (s.pins[34] == 1) {
