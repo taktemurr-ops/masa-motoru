@@ -41,10 +41,15 @@ PlayContext _ctx(GeneratedLevel gl, OnlineMatchLink link, void Function(RoundRes
 void main() {
   tearDown(() => TurnClock.seconds = 30);
 
+  test('sıra bekletmeli maç yalnız iki kişilik tahtalarda', () {
+    expect(MasaPresets.kizma('oyun-kizma-birader').asyncPlay, isFalse);
+    expect(MasaPresets.kizma('oyun-kizma-birader').spectate, isTrue);
+    expect(MasaPresets.tavla('oyun-tavla').asyncPlay, isTrue);
+  });
+
   for (final c in <(String, GameRules, int, int, Widget Function(PlayContext))>[
     ('Tavla', MasaPresets.tavla('oyun-tavla'), 2, 2, (PlayContext x) => BoardView(ctx: x, skin: const TavlaSkin())),
     ('Satranç', MasaPresets.chess('oyun-satranc'), 2, 2, (PlayContext x) => BoardView(ctx: x, skin: const ChessSkin())),
-    ('Kızma Birader 2+2 bot', MasaPresets.kizma('oyun-kizma-birader'), 4, 2, (PlayContext x) => BoardView(ctx: x, skin: const KizmaSkin())),
   ]) {
     testWidgets('${c.$1}: sıra bekletmeli maç sonuna kadar; izleyici aynı tahtayı izler', (tester) async {
       expect(c.$2.asyncPlay && c.$2.spectate && c.$2.nearbyPlay, isTrue);

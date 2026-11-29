@@ -54,8 +54,9 @@ class BoardGameRules extends GameRules<BoardLevel> {
   /// kapalı), sıra bekletmeli arkadaş maçı ve internetsiz yerel ağ masası.
   @override
   bool get spectate => true;
+  /// Sıra bekletmeli maç yalnız iki kişilik tahtalarda (Satranç, Tavla, Go, Dama…).
   @override
-  bool get asyncPlay => true;
+  bool get asyncPlay => localPlayers == 2;
   @override
   bool get nearbyPlay => true;
 
