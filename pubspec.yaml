@@ -14,7 +14,7 @@ dependencies:
   studio_core:
     git:
       url: https://github.com/taktemurr-ops/studio-core
-      ref: c370bbf8f852b30fa90483a9aa69f396723c9f2b
+      ref: 728616db1e4df68dce74b427432749d8ad21d2d4
   url_launcher: ^6.3.1
 
 dev_dependencies:
