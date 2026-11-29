@@ -250,7 +250,7 @@ void main() {
       final p = plain.initial(SeededRandom(3));
       expect(p.cubeOn, isFalse);
       expect(plain.moves(p).contains(kTavlaRoll), isFalse);
-      expect(plain.setupOptions.length, 1);
+      expect(plain.setupOptions.length, 2);
       expect(const TavlaRules(TavlaVariant.plakoto).setupOptions, isEmpty);
       final on = plain.setupStart(p, const [1], SeededRandom(1));
       expect(on.cubeOn, isTrue);

@@ -132,6 +132,7 @@ class _BoardViewState extends State<BoardView> {
   // katılan aynı ayarla oynar. Saat, hamlelerin sunucu zamanından hesaplanır
   // (iki cihaz aynı kalan süreyi görür); süresi biten "f:koltuk" yazılır.
   bool _waitHost = false;
+  Timer? _setupT;
 
   /// Maç günlüğündeki kayıt sayısı (kurulum, hamle, bayrak).
   int _msgN = 0;
@@ -351,6 +352,11 @@ class _BoardViewState extends State<BoardView> {
         // Masa sahibi ayarları seçer; katılanlar bekler.
         if (m.isHost) {
           _setup = true;
+          // Masa sahibi seçmezse rakip beklemesin: sıra süresi sonunda o anki
+          // seçimle başlanır.
+          _setupT = Timer(Duration(seconds: TurnClock.seconds), () {
+            if (mounted && _setup && !_ended) _startGame();
+          });
           final last = _lastSetup[rules.id];
           _picks = last != null && last.$1.length == rules.setupOptions.length ? List.of(last.$1) : List.filled(rules.setupOptions.length, 0);
           _clockPick = last?.$2 ?? 0;
@@ -381,6 +387,7 @@ class _BoardViewState extends State<BoardView> {
 
   /// Kurulum bitti: başlangıç durumu ve saat kurulur, oyun başlar.
   void _startGame() {
+    _setupT?.cancel();
     _lastSetup[rules.id] = (List.of(_picks), _clockPick);
     if (_match != null) {
       // Çevrimiçi: seçim maçın ilk kaydı olur; katılanlar aynısını uygular.
@@ -452,6 +459,7 @@ class _BoardViewState extends State<BoardView> {
   void dispose() {
     _timer?.cancel();
     _clockT?.cancel();
+    _setupT?.cancel();
     _sub?.cancel();
     _turn.dispose();
     super.dispose();
