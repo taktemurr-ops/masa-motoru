@@ -23,6 +23,7 @@ import 'tiger_goats.dart';
 import 'hidden_ranks.dart';
 import 'tile_draft.dart';
 import 'card_line.dart';
+import 'silk_road.dart';
 
 /// Hazır oyun ayarları: her oyun deposu yalnızca kimliğini verir.
 class MasaPresets {
@@ -411,6 +412,16 @@ class MasaPresets {
   static BoardGameRules cardLine(String id) => BoardGameRules(
         gameId: id,
         rulesFor: (d) => CardLineRules(d <= 6 ? 2 : 3),
+        opponentFor: _noisy,
+        solverFor: (_) => const Opponent(1, 0, 0),
+        openingFor: (d) => 0,
+        humanSeatFor: (_) => 0,
+      );
+
+  /// İpek Yolu Tüccarları: 1–3. basamak iki, 4–6 üç, sonra dört kervan.
+  static BoardGameRules silkRoad(String id) => BoardGameRules(
+        gameId: id,
+        rulesFor: (d) => SilkRoadRules(_seats(d)),
         opponentFor: _noisy,
         solverFor: (_) => const Opponent(1, 0, 0),
         openingFor: (d) => 0,
