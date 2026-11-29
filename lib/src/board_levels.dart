@@ -50,6 +50,16 @@ class BoardGameRules extends GameRules<BoardLevel> {
   @override
   int get onlineVersion => 2;
 
+  /// Satranç, Tavla, Go, Dama…: arkadaşın masası izlenir (gizli taşlar
+  /// kapalı), sıra bekletmeli arkadaş maçı ve internetsiz yerel ağ masası.
+  @override
+  bool get spectate => true;
+  /// Sıra bekletmeli maç yalnız iki kişilik tahtalarda (Satranç, Tavla, Go, Dama…).
+  @override
+  bool get asyncPlay => rulesFor(1).players == 2 && rulesFor(4).players == 2 && rulesFor(10).players == 2;
+  @override
+  bool get nearbyPlay => true;
+
   @override
   final String gameId;
   final BoardRules Function(int difficulty) rulesFor;
