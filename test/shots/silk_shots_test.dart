@@ -133,7 +133,7 @@ void main() {
       while (res == null && ms < 600000) {
         await t.pump(const Duration(milliseconds: 500));
         ms += 500;
-        if (!mid && ms >= 60000) {
+        if (!mid && ms >= 12000) {
           mid = true;
           await _snap(t, 'ipek_${lang}_${dev}_1orta');
         }

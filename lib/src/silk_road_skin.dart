@@ -47,7 +47,10 @@ bool _rtl(String lang) => const {'ar', 'fa', 'he', 'ur'}.contains(lang);
 
 void _text(Canvas c, String t, Offset center, double size, Color color, String lang,
     {FontWeight w = FontWeight.w700, double? maxW, Color? halo}) {
-  final style = TextStyle(fontSize: size, color: color, fontWeight: w, height: 1.05);
+  // Tuvalde aile verilmezse yazı tipi platformdan; adlar verilirse cihazda
+  // olmayan aile yok sayılır (görüntü testlerinde yüklenen yazı tipleri).
+  final style = TextStyle(
+      fontSize: size, color: color, fontWeight: w, height: 1.05, fontFamilyFallback: const ['Roboto', 'NotoArabic', 'NotoCJK']);
   final tp = TextPainter(
     text: TextSpan(text: t, style: style),
     textDirection: _rtl(lang) ? TextDirection.rtl : TextDirection.ltr,
@@ -346,8 +349,9 @@ class SilkRoadSkin extends BoardSkin {
       }
       final name = pick(kSilkCityNames[i]);
       final ny = o.dy + rad * 1.65;
-      final nx = o.dx.clamp(u * 0.09, u * 0.91);
-      _text(c, name, Offset(nx, ny), u * 0.03, _ink, lang, maxW: u * 0.2, halo: Colors.white.withValues(alpha: 0.55));
+      // Kenardaki şehirlerin adı tuvalden taşmasın.
+      final nx = o.dx.clamp(u * 0.105, u * 0.895);
+      _text(c, name, Offset(nx, ny), u * 0.03, _ink, lang, maxW: u * 0.19, halo: Colors.white.withValues(alpha: 0.55));
     }
     // Kervanlar.
     for (var p = 0; p < rules.n; p++) {
