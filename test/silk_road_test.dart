@@ -256,7 +256,7 @@ void main() {
         expect(tester.takeException(), isNull);
         // Tahtaya dokunma: şehir ve pazar düğmeleri hücrelere eşlenir.
         const skin = SilkRoadSkin();
-        final board = find.byWidgetPredicate((w) => w is Semantics && w.properties.label == 'board');
+        final board = find.byKey(const ValueKey('board'));
         expect(board, findsOneWidget);
         final box = tester.getRect(board);
         final st = gl.puzzle.start as GridState;

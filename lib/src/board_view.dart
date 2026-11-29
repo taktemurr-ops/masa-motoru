@@ -1050,6 +1050,7 @@ class _BoardViewState extends State<BoardView> {
               child: Listener(
                 onPointerUp: (_) => _dropDrag(size, info),
                 child: Semantics(
+                  key: const ValueKey('board'),
                   label: '${turnText}${status.isEmpty ? '' : '. $status'}',
                   explicitChildNodes: true,
                   child: SizedBox(
