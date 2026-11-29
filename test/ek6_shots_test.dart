@@ -11,6 +11,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:masa_motoru/masa_motoru.dart';
+import 'package:masa_motoru/src/studio_chrome.dart';
 import 'package:studio_core/app/game_api.dart';
 import 'package:studio_core/app/studio_look.dart';
 import 'package:studio_core/core/game_rules.dart';
