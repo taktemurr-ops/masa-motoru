@@ -137,9 +137,17 @@ class _BoardViewState extends State<BoardView> {
   final Map<int, List<int>> _idxBySeat = {};
   final Map<int, int> _sentAt = {};
 
-  ServerClockLink? get _sc {
-    final m = ctx.match;
-    return m is ServerClockLink ? m as ServerClockLink : null;
+  /// Sunucu saati (studio-core ServerClockLink). Eski çekirdekle de derlensin
+  /// diye dinamik: yoksa null, saat yerel sayılır.
+  _ServerClock? get _sc {
+    final dynamic m = ctx.match;
+    if (m == null) return null;
+    try {
+      final now = m.serverNowMs as int;
+      return _ServerClock((i) => m.moveServerMs(i) as int?, now);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Gecikme payı: sunucu zamanına göre süre bu kadar aşılmadıkça bayrak düşmez.
@@ -915,6 +923,12 @@ class _BoardViewState extends State<BoardView> {
       ]);
     });
   }
+}
+
+class _ServerClock {
+  final int? Function(int i) moveServerMs;
+  final int serverNowMs;
+  const _ServerClock(this.moveServerMs, this.serverNowMs);
 }
 
 class _BoardP extends CustomPainter {
