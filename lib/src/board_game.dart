@@ -119,11 +119,12 @@ abstract class BoardRules<S extends BoardState> {
   BoardRules withHouseRules(Map<String, Object> rules) => this;
 
   /// Ekran okuyucu için hücre adı. Izgara oyunlarında "a1" biçimi (satranç
-  /// gibi alttan yukarı), diğerlerinde 1'den başlayan sıra.
+  /// gibi: sütun harfi, sıra alttan yukarı; 0. satır en üstte çizilir),
+  /// diğerlerinde 1'den başlayan sıra.
   String cellName(S s, int cell) {
     final BoardState st = s;
     if (st is GridState && st.rows > 1 && st.cols <= 26) {
-      return '${String.fromCharCode(97 + cell % st.cols)}${cell ~/ st.cols + 1}';
+      return '${String.fromCharCode(97 + cell % st.cols)}${st.rows - cell ~/ st.cols}';
     }
     return '${cell + 1}';
   }

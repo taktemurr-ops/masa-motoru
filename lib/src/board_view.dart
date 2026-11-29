@@ -276,7 +276,8 @@ class _BoardViewState extends State<BoardView> {
     final sq = cmd.square;
     final st = s;
     if (sq != null && st is GridState && st.rows > 1) {
-      final col = sq.codeUnitAt(0) - 97, row = int.parse(sq.substring(1)) - 1;
+      // Kare adı [BoardRules.cellName] ile aynı: sıra alttan sayılır.
+      final col = sq.codeUnitAt(0) - 97, row = st.rows - int.parse(sq.substring(1));
       if (col < 0 || col >= st.cols || row < 0 || row >= st.rows) return false;
       _tap(row * st.cols + col);
       return true;

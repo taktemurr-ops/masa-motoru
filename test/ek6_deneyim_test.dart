@@ -127,11 +127,14 @@ void main() {
     test('satranç: kare ve taş adları 33 dilde', () {
       const rules = ChessRules();
       final s = rules.initial(SeededRandom(1));
-      expect(rules.cellName(s, 4), 'e1');
-      expect(rules.cellContent(s, 4, 'tr'), 'Beyaz şah');
-      expect(rules.cellContent(s, 7 * 8 + 3, 'en'), 'Black queen');
-      expect(rules.cellContent(s, 4 * 8 + 4, 'tr'), isNull);
-      expect(rules.cellContent(s, 4, 'ar'), isNot(rules.cellContent(s, 4, 'en')));
+      // 0. satır üstte (siyah), 7. satır altta (beyaz).
+      expect(rules.cellName(s, 60), 'e1');
+      expect(rules.cellContent(s, 60, 'tr'), 'Beyaz şah');
+      expect(rules.cellName(s, 3), 'd8');
+      expect(rules.cellContent(s, 3, 'en'), 'Black queen');
+      expect(rules.cellName(s, 36), 'e4');
+      expect(rules.cellContent(s, 36, 'tr'), isNull);
+      expect(rules.cellContent(s, 60, 'ar'), isNot(rules.cellContent(s, 60, 'en')));
     });
 
     test('kök değerlendirmesi: her yasal hamle, kırpılmış ölçekte', () {
