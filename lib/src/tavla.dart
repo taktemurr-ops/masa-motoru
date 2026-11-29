@@ -47,13 +47,73 @@ class TavlaState extends GridState {
 /// katına çıkar ve kabul edenin olur (yalnız o yeniden katlayabilir); reddederse
 /// oyunu küpün o anki değeriyle kaybeder. Oyun sonunda kazanılan puan: küp ×
 /// (1 tek, 2 mars, 3 katmerli mars). En çok 64.
+/// Tavla ev kuralları (oyun içi ayarlar): maç uzunluğu, Crawford kuralı,
+/// çift zarda dört hamle, mars iki puan.
+class TavlaHouse {
+  final int matchLength;
+  final bool crawford, doublesFour, mars;
+  const TavlaHouse({this.matchLength = 1, this.crawford = true, this.doublesFour = true, this.mars = true});
+  bool get match => matchLength > 1;
+}
+
 class TavlaRules extends BoardRules<TavlaState> {
   final TavlaVariant variant;
 
   /// Küp oyunda mı (yeni oyunun başlangıç durumu için). Arkadaşla oyunda
   /// kurulum ekranından da açılır ([setupStart]).
   final bool cube;
-  const TavlaRules([this.variant = TavlaVariant.tavla, this.cube = false]);
+  final TavlaHouse house;
+  const TavlaRules([this.variant = TavlaVariant.tavla, this.cube = false, this.house = const TavlaHouse()]);
+
+  @override
+  BoardRules withHouseRules(Map<String, Object> r) {
+    if (r.isEmpty) return this;
+    int i(String k, int d) => r[k] is int && (r[k] as int) >= 1 && (r[k] as int) <= 25 ? r[k] as int : d;
+    bool b(String k, bool d) => r[k] is bool ? r[k] as bool : d;
+    return TavlaRules(
+        variant,
+        b('cube', cube),
+        TavlaHouse(
+          matchLength: i('matchLength', house.matchLength),
+          crawford: b('crawford', house.crawford),
+          doublesFour: b('doublesBonus', house.doublesFour),
+          mars: b('mars', house.mars),
+        ));
+  }
+
+  // Maç (pins 31..34): 31/32 maç puanları, 33 Crawford (0 henüz, 1 bu oyun
+  // Crawford oyunu, 2 geçti), 34 oynanan oyun sayısı.
+  static const _m0 = 31, _crw = 33, _games = 34;
+  int matchScore(TavlaState s, int p) => s.pins.length > _games ? s.pins[_m0 + p] : 0;
+  int gamesPlayed(TavlaState s) => s.pins.length > _games ? s.pins[_games] : 0;
+  bool crawfordGame(TavlaState s) => s.pins.length > _games && s.pins[_crw] == 1;
+
+  /// Oyun bitti: puanı maça yaz; maç sürüyorsa tahtayı yeni oyuna kur.
+  void _matchStep(TavlaState s) {
+    if (!house.match || !isOver(s)) return;
+    final w = s.vars[7];
+    final pts = points(s);
+    s.pins[_m0 + w] += pts;
+    s.pins[_games]++;
+    if (s.pins[_crw] == 1) s.pins[_crw] = 2;
+    if (s.pins[_m0 + w] >= house.matchLength) return; // maç bitti
+    if (house.crawford && s.pins[_crw] == 0 && s.pins[_m0 + w] == house.matchLength - 1) s.pins[_crw] = 1;
+    final fresh = initial(SeededRandom(mixSeed([s.ply, s.pins[_games], pts])));
+    for (var i = 0; i < s.cells.length; i++) {
+      s.cells[i] = fresh.cells[i];
+    }
+    for (var i = 0; i < 31; i++) {
+      s.pins[i] = fresh.pins[i];
+    }
+    // Crawford oyununda katlama yok.
+    if (s.pins[_crw] == 1) s.pins[27] = 0;
+    for (var i = 0; i < s.vars.length; i++) {
+      s.vars[i] = 0;
+    }
+    // Yeni oyunu kaybeden açar (zar atarak).
+    s.turn = 1 - w;
+    s.last = -1;
+  }
 
   /// Küp kurallarının geçerli olduğu çeşitler (vurmalı tavla ailesi).
   bool get cubeAllowed => hits;
@@ -64,8 +124,9 @@ class TavlaRules extends BoardRules<TavlaState> {
   @override
   bool get stochastic => true;
 
+  /// Maçta oyunlar art arda oynanır: sınır maç uzunluğuyla büyür.
   @override
-  int get maxPly => 600;
+  int get maxPly => house.match ? 600 * 2 * house.matchLength : 600;
 
   static const bar0 = 24, bar1 = 25, off0 = 26, off1 = 27;
 
@@ -130,7 +191,7 @@ class TavlaRules extends BoardRules<TavlaState> {
           c[23 - pts[i]] = -n[i];
         }
     }
-    final s = TavlaState(c, List.filled(8, 0), List.filled(31, 0));
+    final s = TavlaState(c, List.filled(8, 0), List.filled(house.match ? 35 : 31, 0));
     if (cube && cubeAllowed) s.pins[27] = 1;
     // İlk atış: zarlar eşit gelmezse büyük atan başlar (zarlarını kullanır).
     var a = 0, b = 0;
@@ -151,8 +212,9 @@ class TavlaRules extends BoardRules<TavlaState> {
       s.pins[26] = mine(s, head(s.turn), s.turn);
     }
     if (a == b) {
+      // Ev kuralı kapalıysa çift zar da iki hamle sayılır.
       for (var i = 1; i <= 4; i++) {
-        s.vars[i] = a;
+        s.vars[i] = i <= 2 || house.doublesFour ? a : 0;
       }
     } else {
       s.vars[1] = a;
@@ -173,7 +235,7 @@ class TavlaRules extends BoardRules<TavlaState> {
   bool _cubeDecision(TavlaState s) => canDouble(s) || s.cubeOffered;
 
   /// Oyunun kazandırdığı puan: küp × kazanç tipi (pes edilirse küp).
-  int points(TavlaState s) => isOver(s) ? s.cubeValue * math.max(1, s.vars[6]) : 0;
+  int points(TavlaState s) => isOver(s) ? s.cubeValue * (house.mars ? math.max(1, s.vars[6]) : 1) : 0;
 
   /// Zar atılınca küp kararı sıfırlanır (sıra karşıya geçerken).
   void _nextTurn(TavlaState s, int p) {
@@ -358,6 +420,11 @@ class TavlaRules extends BoardRules<TavlaState> {
 
   @override
   void apply(TavlaState s, int m) {
+    _apply1(s, m);
+    _matchStep(s);
+  }
+
+  void _apply1(TavlaState s, int m) {
     final p = s.turn;
     if (m == kTavlaRoll || m == kTavlaDouble || m == kTavlaTake || m == kTavlaDrop) {
       _cube(s, m);
@@ -488,6 +555,8 @@ class TavlaRules extends BoardRules<TavlaState> {
       if (b >= 2) v -= 1.2;
     }
     v += (s.cells[player == 0 ? off0 : off1] - s.cells[o == 0 ? off0 : off1]) * 3;
+    // Maçta kazanılan oyun puanı tahtadaki üstünlükten ağır basar.
+    if (house.match) v += (matchScore(s, player) - matchScore(s, o)) * 60;
     return v;
   }
 
@@ -532,7 +601,10 @@ class TavlaRules extends BoardRules<TavlaState> {
 
   @override
   String status(TavlaState s, String lang) {
-    final base = '● ${pips(s, 0)}  ·  ○ ${pips(s, 1)}';
+    final pip = '● ${pips(s, 0)}  ·  ○ ${pips(s, 1)}';
+    final base = house.match
+        ? '$pip  ·  ${matchScore(s, 0)}–${matchScore(s, 1)} / ${house.matchLength}${crawfordGame(s) ? ' (Crawford)' : ''}'
+        : pip;
     if (!s.cubeOn) return base;
     final own = s.cubeOwner < 0 ? '' : (s.cubeOwner == 0 ? ' ●' : ' ○');
     final offer = s.cubeOffered ? '  ·  ${Strings.pick(_tOffered, lang)}' : '';
@@ -557,7 +629,7 @@ class TavlaRules extends BoardRules<TavlaState> {
   @override
   TavlaState fromJson(Map<String, dynamic> j) {
     final pn = intList(j['pn']);
-    while (pn.length < 31) {
+    while (pn.length < (house.match ? 35 : 31)) {
       pn.add(0);
     }
     final s = TavlaState(intList(j['g']), intList(j['v']), pn);

@@ -11,11 +11,17 @@ import 'package:studio_core/core/game_rules.dart';
 import 'package:studio_core/core/level_plan.dart';
 import 'package:studio_core/core/rng.dart';
 import 'package:studio_core/core/strings.dart';
+import 'package:studio_core/experience/a11y.dart' show VoiceAction, VoiceCommand;
+import 'package:studio_core/experience/replay.dart';
+import 'package:studio_core/experience/voice.dart';
+import 'package:studio_core/experience/xp_texts.dart';
 
 import 'board_ai.dart';
 import 'board_game.dart';
 import 'board_levels.dart';
+import 'grid_state.dart';
 import 'studio_chrome.dart';
+import 'voice_input.dart';
 
 /// Çizimde kullanılan anlık bilgiler.
 class BoardPaintInfo {
@@ -197,10 +203,93 @@ class _BoardViewState extends State<BoardView> {
         if (mounted && !_ended && e.$1 == s.turn && _isLocal(s.turn) && !_busy && !rules.needsChance(s)) _advance();
       });
     }
+    installVoiceInput();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_setup) _advance();
     });
   }
+
+  // ---- Deneyim: rakip gücü, hız, tekrar/koç, ekran okuyucu, sesli komut ---------
+  Duration _d(int ms) => ctx.extras.delay(Duration(milliseconds: ms));
+
+  /// Bölümün rakibi, oyuncunun rakip gücü ayarıyla (0,85 olağan).
+  _AiJob _aiJob() {
+    final f = ctx.extras.botStrength / 0.85;
+    final o = level.opp;
+    final depth = (o.depth + (f > 1.1 ? 1 : 0) - (f < 0.75 ? 1 : 0)).clamp(1, 12);
+    final noise = f >= 1 ? o.noise / f : o.noise + (1 - f) * 0.8;
+    return _AiJob(rules, s.serialize(), depth, o.budget == 0 ? 0 : (o.budget * f).round().clamp(200, 400000), noise, r.nextInt(1 << 30));
+  }
+
+  final List<int> _undoRec = [];
+  double _spreadSum = 0;
+  int _spreadN = 0;
+
+  String _cellLabel(int cell) {
+    final name = rules.cellName(s, cell);
+    var content = rules.cellContent(s, cell, ctx.lang);
+    final st = s;
+    if (content == null && st is GridState && cell < st.cells.length) {
+      final v = st.cells[cell];
+      if (v < 0) {
+        content = xpTx('v_empty', ctx.lang);
+      } else if (v <= 1 && rules.players == 2) {
+        content = ctx.seatName(v);
+      }
+    }
+    return content == null ? name : '$name: $content';
+  }
+
+  String _moveName(int m) {
+    final special = rules.moveLabel(m, ctx.lang);
+    if (special != null) return special;
+    if (m == kPass) return _t(_tPass);
+    final f = mvFrom(m), to = mvTo(m);
+    return f >= 0 ? '${_cellLabel(f)} → ${rules.cellName(s, to)}' : rules.cellName(s, to);
+  }
+
+  void _record(int seat, int m, {bool evaluate = false}) {
+    double? played, best;
+    String? bestLabel;
+    if (evaluate) {
+      final v = BoardAI(rules, depth: 2, nodeBudget: 20000, r: SeededRandom(mixSeed([level.seed, s.ply, 17]))).rootValues(s);
+      if (v.containsKey(m)) {
+        final top = v.entries.reduce((a, b) => b.value > a.value ? b : a);
+        final lo = v.values.reduce((a, b) => a < b ? a : b);
+        played = v[m];
+        best = top.value;
+        if (top.key != m && top.value > played! + 1e-9) bestLabel = _moveName(top.key);
+        if (top.value - lo > 1e-9) {
+          _spreadSum += math.min(top.value - lo, 1000);
+          _spreadN++;
+          ctx.extras.recorder.scale = (_spreadSum / _spreadN).clamp(1.0, 1000.0).toDouble();
+        }
+      }
+    }
+    ctx.extras.recorder.record(MoveRecord(
+        seat: seat, move: '$m', label: _moveName(m), played: played, best: best, bestLabel: bestLabel));
+  }
+
+  /// Sesli komut: "e2", ardından "e4" kareleri seçer; "pas" pas geçer.
+  bool _voice(VoiceCommand cmd) {
+    if (_busy || _ended) return false;
+    final sq = cmd.square;
+    final st = s;
+    if (sq != null && st is GridState && st.rows > 1) {
+      final col = sq.codeUnitAt(0) - 97, row = int.parse(sq.substring(1)) - 1;
+      if (col < 0 || col >= st.cols || row < 0 || row >= st.rows) return false;
+      _tap(row * st.cols + col);
+      return true;
+    }
+    if (cmd.action == VoiceAction.pass && _legal.contains(kPass)) {
+      _play(kPass);
+      return true;
+    }
+    return false;
+  }
+
+  /// Sürükleyerek oynama: basılan hücreden bırakılan hücreye.
+  int? _dragFrom;
 
   /// Kurulum bitti: başlangıç durumu ve saat kurulur, oyun başlar.
   void _startGame() {
@@ -324,7 +413,7 @@ class _BoardViewState extends State<BoardView> {
       }
       if (rules.needsChance(s)) {
         setState(() => _busy = true);
-        if (_inbox.isEmpty) await Future<void>.delayed(const Duration(milliseconds: 450));
+        if (_inbox.isEmpty) await Future<void>.delayed(_d(450));
         if (!mounted) return;
         final ch = _chance;
         setState(() => rules.applyChance(s, ch));
@@ -335,14 +424,17 @@ class _BoardViewState extends State<BoardView> {
       final q = _inbox.indexWhere((e) => e.$1 == s.turn);
       if (q >= 0) {
         final rm = int.tryParse(_inbox.removeAt(q).$2);
-        if (rm != null && rules.moves(s).contains(rm)) setState(() => rules.apply(s, rm));
+        if (rm != null && rules.moves(s).contains(rm)) {
+          _record(s.turn, rm);
+          setState(() => rules.apply(s, rm));
+        }
         continue;
       }
       if (_isLocal(s.turn)) {
         final legal = rules.moves(s);
         if (legal.length == 1 && legal.first == kPass) {
           setState(() => _flash = _t(_tPass));
-          await Future<void>.delayed(const Duration(milliseconds: 700));
+          await Future<void>.delayed(_d(700));
           if (!mounted) return;
           setState(() {
             rules.apply(s, kPass);
@@ -366,19 +458,54 @@ class _BoardViewState extends State<BoardView> {
         if (rm == null) continue;
         final legal = rules.moves(s);
         if (!legal.contains(rm)) continue; // bozuk hamle yok sayılır
+        _record(seat, rm);
         setState(() => rules.apply(s, rm));
         ctx.sfx(rm == kPass ? Sfx.tap : Sfx.place);
         continue;
       }
       final started = DateTime.now();
-      final m = await _ai(_AiJob(rules, s.serialize(), level.opp.depth, level.opp.budget, level.opp.noise, r.nextInt(1 << 30)));
+      final m = await _ai(_aiJob());
       final spent = DateTime.now().difference(started).inMilliseconds;
-      if (spent < 420) await Future<void>.delayed(Duration(milliseconds: 420 - spent));
+      final wait = _d(420).inMilliseconds - spent;
+      if (wait > 0) await Future<void>.delayed(Duration(milliseconds: wait));
       if (!mounted || _ended) return;
+      _record(seat, m);
       setState(() => rules.apply(s, m));
       if (mt != null) unawaited(mt.send('$m', asSeat: seat));
       ctx.sfx(m == kPass ? Sfx.tap : Sfx.place);
     }
+  }
+
+  Offset? _dragAt;
+
+  void _dropDrag(Size size, BoardPaintInfo info) {
+    final from = _dragFrom, at = _dragAt;
+    _dragFrom = null;
+    _dragAt = null;
+    if (from == null || at == null || from < 0) return;
+    final to = widget.skin.hit(at, size, s, info);
+    if (to < 0 || to == from) return;
+    if (_selected != from) _tap(from);
+    _tap(to);
+  }
+
+  Widget _a11yMoves() {
+    final ms = _legal.where((m) => m != kPass).take(150).toList();
+    return Opacity(
+      opacity: 0,
+      alwaysIncludeSemantics: true,
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        for (final m in ms)
+          Semantics(
+            button: true,
+            label: _moveName(m),
+            onTap: () {
+              if (!_busy && !_ended && _legal.contains(m)) _play(m);
+            },
+            child: const SizedBox(width: 1, height: 1),
+          ),
+      ]),
+    );
   }
 
   void _tap(int cell) {
@@ -422,6 +549,8 @@ class _BoardViewState extends State<BoardView> {
   void _play(int m, {bool auto = false}) {
     _turn.stop(byPlayer: !auto);
     _undo.add(s.serialize());
+    _undoRec.add(ctx.extras.recorder.moves.length);
+    _record(s.turn, m, evaluate: !auto);
     unawaited(_match?.send('$m'));
     setState(() {
       rules.apply(s, m);
@@ -435,6 +564,11 @@ class _BoardViewState extends State<BoardView> {
 
   void _doUndo() {
     if (_undo.isEmpty || _busy || _ended || _match != null || _clock != null) return;
+    final rec = ctx.extras.recorder.moves;
+    if (_undoRec.isNotEmpty) {
+      final n = _undoRec.removeLast();
+      if (n < rec.length) rec.length = n;
+    }
     setState(() {
       s = rules.parse(_undo.removeLast());
       _undos++;
@@ -677,16 +811,43 @@ class _BoardViewState extends State<BoardView> {
           child: Center(
             child: GestureDetector(
               onTapUp: (d) => _tap(widget.skin.hit(d.localPosition, size, s, info)),
-              child: Semantics(
-                label: 'board',
-                child: SizedBox(width: bw, height: bh, child: CustomPaint(painter: _BoardP(widget.skin, s, info, s.ply, _selected, _hintTo))),
+              // Sürükleyerek oynama: taşı hedef kareye sürükle.
+              onPanStart: ctx.extras.dragToPlay && myTurn
+                  ? (d) => _dragFrom = widget.skin.hit(d.localPosition, size, s, info)
+                  : null,
+              onPanUpdate: ctx.extras.dragToPlay && myTurn ? (d) => _dragAt = d.localPosition : null,
+              onPanCancel: () => _dragFrom = null,
+              child: Listener(
+                onPointerUp: (_) => _dropDrag(size, info),
+                child: Semantics(
+                  label: '${turnText}${status.isEmpty ? '' : '. $status'}',
+                  explicitChildNodes: true,
+                  child: SizedBox(
+                    width: bw,
+                    height: bh,
+                    child: Stack(children: [
+                      Positioned.fill(
+                          child: ExcludeSemantics(
+                              child: CustomPaint(painter: _BoardP(widget.skin, s, info, s.ply, _selected, _hintTo)))),
+                      // Ekran okuyucu: her yasal hamle adıyla bir düğme (TalkBack
+                      // / VoiceOver ile tahtaya bakmadan oynanır).
+                      if (myTurn && !_busy && !_ended) Positioned(left: 0, top: 0, child: _a11yMoves()),
+                    ]),
+                  ),
+                ),
               ),
             ),
           ),
         ),
         Padding(
           padding: const EdgeInsets.only(bottom: 8, top: 4),
-          child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+          // Tek elle oynama: düğmeler başparmak tarafında.
+          child: Row(
+              mainAxisAlignment: ctx.extras.oneHand
+                  ? (ctx.leftHanded ? MainAxisAlignment.start : MainAxisAlignment.end)
+                  : MainAxisAlignment.spaceEvenly,
+              children: [
+            VoiceButton(extras: ctx.extras, enabled: myTurn && !_busy && !_ended, onCommand: _voice),
             StudioRoundAction(
                 onPressed: _ended || _busy || !myTurn ? null : _hint, icon: Icons.lightbulb, tooltip: ctx.t('hint')),
             if (_match == null)

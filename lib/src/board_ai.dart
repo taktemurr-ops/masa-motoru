@@ -84,6 +84,32 @@ class BoardAI<S extends BoardState> {
     return l;
   }
 
+  /// Koç için: her yasal hamlenin değeri (hamleyi yapanın gözünden). Şanslı
+  /// ve çok oyunculu oyunlarda hamle sonrası konumun değerlendirmesi, iki
+  /// kişilik oyunlarda [depth] yarım hamle arama. Değerler ±1000'de kırpılır.
+  Map<int, double> rootValues(S s, {int depth = 2}) {
+    final all = rules.moves(s);
+    if (all.length < 2) return const {};
+    final me = s.turn;
+    final out = <int, double>{};
+    nodes = 0;
+    for (final m in all.take(80)) {
+      final c = s.copy() as S;
+      rules.apply(c, m);
+      double v;
+      if (rules.isOver(c)) {
+        final w = rules.winner(c);
+        v = w < 0 ? 0 : (w == me || rules.sameSide(w, me) ? _win : -_win);
+      } else if (rules.stochastic || rules.players > 2 || depth <= 1) {
+        v = rules.evaluate(c, me);
+      } else {
+        v = _search(c, depth - 1, -double.infinity, double.infinity, me);
+      }
+      out[m] = v.clamp(-1000.0, 1000.0).toDouble();
+    }
+    return out;
+  }
+
   double _search(S s, int d, double alpha, double beta, int me) {
     nodes++;
     if (rules.isOver(s) || s.ply >= rules.maxPly) {

@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:studio_core/core/rng.dart';
 
+import 'grid_state.dart';
+
 /// Hamle: tek tamsayı. [from] -1 ise yerleştirme hamlesidir.
 /// Bit düzeni: extra << 20 | (from + 1) << 10 | to. Kare sayısı en çok 1022.
 int mv(int from, int to, [int extra = 0]) => (extra << 20) | ((from + 1) << 10) | to;
@@ -111,6 +113,23 @@ abstract class BoardRules<S extends BoardState> {
   /// Tahtada karşılığı olmayan özel hamlenin düğme yazısı (ör. katla,
   /// kabul et); null ise hamle tahtadan oynanır.
   String? moveLabel(int m, String lang) => null;
+
+  /// Oyuncunun seçtiği ev kuralları (oyun içi ayarlar); desteklenmeyenler
+  /// yok sayılır.
+  BoardRules withHouseRules(Map<String, Object> rules) => this;
+
+  /// Ekran okuyucu için hücre adı. Izgara oyunlarında "a1" biçimi (satranç
+  /// gibi alttan yukarı), diğerlerinde 1'den başlayan sıra.
+  String cellName(S s, int cell) {
+    final BoardState st = s;
+    if (st is GridState && st.rows > 1 && st.cols <= 26) {
+      return '${String.fromCharCode(97 + cell % st.cols)}${cell ~/ st.cols + 1}';
+    }
+    return '${cell + 1}';
+  }
+
+  /// Hücrede ne var (ekran okuyucu): null ise yalnız hücre adı okunur.
+  String? cellContent(S s, int cell, String lang) => null;
 
   /// Seçili taştan dokunulan kareye özel eşleme (ör. şahı kendi kalesine
   /// götürmek = rok). null: olağan eşleme.

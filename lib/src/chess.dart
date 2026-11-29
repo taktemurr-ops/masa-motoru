@@ -1,4 +1,5 @@
 import 'package:studio_core/core/rng.dart';
+import 'package:studio_core/experience/xp_texts.dart';
 
 import 'board_game.dart';
 import 'grid_state.dart';
@@ -17,6 +18,17 @@ int pieceType(int v) => v < 0 ? 0 : v % 8;
 enum ChessVariant { standard, chess960, threeCheck, kingOfHill, horde, atomic, racingKings, antichess, gardner, losAlamos, pawnRace }
 
 class ChessRules extends BoardRules<GridState> {
+  /// Ekran okuyucu: "Beyaz at" (33 dil).
+  @override
+  String? cellContent(GridState s, int cell, String lang) {
+    final v = s.cells[cell];
+    if (v <= 0) return null;
+    final idx = const {cK: 0, cQ: 1, cR: 2, cB: 3, cN: 4, cP: 5}[v & 7];
+    if (idx == null) return null;
+    List<String> l(String k) => xpTx(k, lang).split(',').map((e) => e.split('/').first.trim()).toList();
+    return '${l('v_sides')[v < 8 ? 0 : 1]} ${l('v_chess')[idx]}';
+  }
+
   final ChessVariant variant;
   const ChessRules([this.variant = ChessVariant.standard]);
 

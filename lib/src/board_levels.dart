@@ -3,6 +3,7 @@ import 'package:studio_core/core/level_plan.dart';
 import 'package:studio_core/core/missions.dart';
 import 'package:studio_core/core/rng.dart';
 import 'package:studio_core/core/stats.dart';
+import 'package:studio_core/experience/house_rules.dart' show HouseRules;
 
 import 'board_ai.dart';
 import 'board_game.dart';
@@ -130,7 +131,7 @@ class BoardGameRules extends GameRules<BoardLevel> {
   @override
   BoardLevel generate(LevelSpec spec) {
     final d = spec.difficulty.clamp(1, 10);
-    final rules = rulesFor(d);
+    final rules = rulesFor(d).withHouseRules(HouseRules.fromMechanics(spec.mechanics));
     final r = SeededRandom(mixSeed([spec.seed, 7331]));
     final s = rules.initial(r);
     final human = humanSeatFor(d) ?? r.nextInt(rules.players);

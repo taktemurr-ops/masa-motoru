@@ -9,10 +9,12 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # Sesli komut: cihazın konuşma tanıması (yalnız kullanıcı açarsa izin ister).
+  speech_to_text: '>=7.0.0 <9.0.0'
   studio_core:
     git:
       url: https://github.com/taktemurr-ops/studio-core
-      ref: 2ed882ffe33ab4bcba08c23fdb9014c1372e87d3
+      ref: 52d14edf3ae6344ad8a7266280565941bf6fff57
 
 dev_dependencies:
   flutter_test:
