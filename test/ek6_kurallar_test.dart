@@ -297,4 +297,103 @@ void main() {
       print('tavla küp bot-bot: 300 oyun, $doubles katlama, $takes kabul, $drops pes, en büyük küp ×$maxCube');
     });
   });
+
+  group('Tavla maçı ve Crawford kuralı (bkgm.com/rules.html: "Crawford rule")', () {
+    const r = TavlaRules(TavlaVariant.tavla, true, 5);
+
+    void endGame(TavlaState s, int winner, int type) {
+      s.vars[0] = 1;
+      s.vars[6] = type;
+      s.vars[7] = winner;
+      r.scoreGame(s);
+    }
+
+    void finishTurn(TavlaState s, SeededRandom rng) {
+      final p = s.turn;
+      var g = 0;
+      while (s.turn == p && !r.isOver(s) && g++ < 12) {
+        if (r.needsChance(s)) {
+          r.applyChance(s, rng);
+          continue;
+        }
+        final ms = r.moves(s);
+        r.apply(s, ms.contains(kTavlaRoll) ? kTavlaRoll : ms.first);
+      }
+    }
+
+    test('oyun bitince puan yazılır, yeni oyun açılış atışıyla başlar; Crawford oyununda katlanmaz', () {
+      final rng = SeededRandom(4);
+      final s = r.initial(rng);
+      expect(s.matchTo, 5);
+      s.pins[28] = 2; // küp ×4
+      endGame(s, 0, 1);
+      expect(s.matchScore(0), 4);
+      expect(r.isOver(s), isFalse);
+      expect(s.crawfordGame, isTrue, reason: '4/5: sonraki oyun Crawford');
+      expect(s.cubeValue, 1, reason: 'küp yeni oyunda ortada');
+      expect(r.needsChance(s), isTrue, reason: 'açılış atışı');
+      r.applyChance(s, rng);
+      expect(r.dice(s).length, 2);
+      for (var i = 0; i < 6; i++) {
+        finishTurn(s, rng);
+        if (r.isOver(s)) break;
+        expect(r.moves(s).contains(kTavlaDouble), isFalse, reason: 'Crawford oyunu');
+        expect(r.canDouble(s), isFalse);
+      }
+      endGame(s, 1, 2); // mars: 2 puan
+      expect(s.matchScore(1), 2);
+      expect(s.crawfordGame, isFalse);
+      expect(s.pins[34], 2, reason: 'Crawford sonrası');
+      r.applyChance(s, rng);
+      finishTurn(s, rng);
+      expect(r.canDouble(s), isTrue, reason: 'Crawford sonrası katlama yine var');
+      endGame(s, 0, 1);
+      expect(r.isOver(s), isTrue);
+      expect(r.winner(s), 0);
+      expect(s.matchScore(0), 5);
+    });
+
+    test('kurulum: maç uzunluğu seçilir; kayıt korunur, eski kayıt okunur', () {
+      const plain = TavlaRules();
+      expect(plain.setupOptions.map((o) => o.id), ['cube', 'match']);
+      final s = plain.setupStart(plain.initial(SeededRandom(1)), const [1, 2], SeededRandom(1));
+      expect(s.matchTo, 5);
+      expect(s.cubeOn, isTrue);
+      final back = plain.parse(s.serialize());
+      expect(back.matchTo, 5);
+      expect(TavlaRules.matchLengths, [0, 3, 5, 7]);
+    });
+
+    test('bot-bot: küplü 5 puanlık 60 maç biter; Crawford oyunlarında katlama yok', () {
+      var crawfordGames = 0, games = 0;
+      for (var g = 0; g < 60; g++) {
+        final rng = SeededRandom(900 + g);
+        final s = r.initial(rng);
+        final ai = BoardAI(r, depth: 1, nodeBudget: 0, noise: 0.3, r: rng);
+        var guard = 0, lastSum = 0, wasCrawford = false;
+        while (!r.isOver(s) && guard++ < 40000) {
+          if (r.needsChance(s)) {
+            r.applyChance(s, rng);
+            continue;
+          }
+          if (s.crawfordGame) {
+            wasCrawford = true;
+            expect(r.moves(s).contains(kTavlaDouble), isFalse);
+          }
+          r.apply(s, ai.choose(s));
+          final sum = s.matchScore(0) + s.matchScore(1);
+          if (sum != lastSum) {
+            games++;
+            lastSum = sum;
+          }
+        }
+        expect(r.isOver(s), isTrue, reason: 'maç $g');
+        expect(s.matchScore(r.winner(s)), greaterThanOrEqualTo(5));
+        if (wasCrawford) crawfordGames++;
+      }
+      expect(crawfordGames, greaterThan(0));
+      // ignore: avoid_print
+      print('tavla maç bot-bot: 60 maç, $games oyun, Crawford görülen maç $crawfordGames');
+    });
+  });
 }
