@@ -12,6 +12,7 @@ import 'package:studio_core/core/level_plan.dart';
 import 'package:studio_core/core/rng.dart';
 import 'package:studio_core/core/strings.dart';
 
+import 'ar_view.dart';
 import 'board_ai.dart';
 import 'board_game.dart';
 import 'board_levels.dart';
@@ -110,6 +111,9 @@ class _BoardViewState extends State<BoardView> {
   PlayContext get ctx => widget.ctx;
   BoardRules get rules => level.rules;
 
+  /// AR masa düğmesi (Satranç/Tavla, destekleyen cihazda).
+  bool _ar = false;
+
   // ---- Arkadaşla oyun kurulumu (Satranç960, katlama küpü) ve satranç saati --
   bool _setup = false;
   List<int> _picks = const [];
@@ -123,8 +127,164 @@ class _BoardViewState extends State<BoardView> {
   /// Oturum içinde son kurulum seçimleri (yeni oyunda önceden seçili gelir).
   static final Map<String, (List<int>, int)> _lastSetup = {};
 
-  bool get _wantsSetup =>
-      ctx.spec.mode == GameModeId.versus && ctx.match == null && ctx.resume['snap'] == null && (rules.setupOptions.isNotEmpty || rules.clockable);
+  bool get _hasSetup => rules.setupOptions.isNotEmpty || rules.clockable;
+
+  bool get _wantsSetup => ctx.spec.mode == GameModeId.versus && ctx.match == null && ctx.resume['snap'] == null && _hasSetup;
+
+  // ---- Çevrimiçi kurulum ve sunucu saatli satranç saati ----------------------
+  // Masa sahibinin seçimi maçın ilk kaydı olarak yazılır ("s:seçimler;saat");
+  // katılan aynı ayarla oynar. Saat, hamlelerin sunucu zamanından hesaplanır
+  // (iki cihaz aynı kalan süreyi görür); süresi biten "f:koltuk" yazılır.
+  bool _waitHost = false;
+  Timer? _setupT;
+
+  /// Maç günlüğündeki kayıt sayısı (kurulum, hamle, bayrak).
+  int _msgN = 0;
+  int _setupIdx = -1;
+  final List<int> _moveIdx = [], _moveMover = [];
+  final Map<int, List<int>> _idxBySeat = {};
+  final Map<int, int> _sentAt = {};
+
+  /// Sunucu saati (studio-core ServerClockLink). Eski çekirdekle de derlensin
+  /// diye dinamik: yoksa null, saat yerel sayılır.
+  _ServerClock? get _sc {
+    final dynamic m = ctx.match;
+    if (m == null) return null;
+    try {
+      final now = m.serverNowMs as int;
+      return _ServerClock((i) => m.moveServerMs(i) as int?, now);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Gecikme payı: sunucu zamanına göre süre bu kadar aşılmadıkça bayrak düşmez.
+  static const _lagMs = 1000;
+
+  /// Ağdan (ya da geri dönüşte geçmişten) gelen kayıt.
+  void _ingest(int seat, String mv) {
+    final idx = _msgN++;
+    if (mv.startsWith('s:')) {
+      _applySetupMsg(mv, idx);
+      return;
+    }
+    if (mv.startsWith('f:')) {
+      final x = int.tryParse(mv.substring(2));
+      // Bayrak, o koltuğun bekleyen hamlesi yoksa ve sıra ondaysa geçerlidir.
+      if (x != null && x == s.turn && !_inbox.any((e) => e.$1 == x) && _flagged == null && !rules.isOver(s)) {
+        _flagged = x;
+        _flash = _t(_tTimeUp);
+      }
+      return;
+    }
+    _inbox.add((seat, mv));
+    _idxBySeat.putIfAbsent(seat, () => []).add(idx);
+  }
+
+  /// Kutudan alınan hamle: günlükteki yeri ve hamleyi yapan kaydedilir.
+  (int, String) _takeInbox(int i) {
+    final e = _inbox.removeAt(i);
+    final l = _idxBySeat[e.$1];
+    if (l != null && l.isNotEmpty) {
+      _moveIdx.add(l.removeAt(0));
+      _moveMover.add(e.$1);
+    }
+    return e;
+  }
+
+  /// Bu cihazın gönderdiği kayıt.
+  void _sendLogged(String mv, {int? asSeat, bool move = true}) {
+    final m = _match;
+    if (m == null) return;
+    final idx = _msgN++;
+    _sentAt[idx] = _sc?.serverNowMs ?? DateTime.now().millisecondsSinceEpoch;
+    if (move) {
+      _moveIdx.add(idx);
+      _moveMover.add(asSeat ?? m.mySeat);
+    }
+    unawaited(m.send(mv, asSeat: asSeat));
+  }
+
+  void _applySetupMsg(String mv, int idx) {
+    final body = mv.substring(2).split(';');
+    final picks = body.isEmpty || body[0].isEmpty ? <int>[] : [for (final x in body[0].split(',')) int.tryParse(x) ?? 0];
+    final cp = body.length > 1 ? int.tryParse(body[1]) ?? 0 : 0;
+    _setupIdx = idx;
+    s = rules.setupStart(s, picks, SeededRandom(mixSeed([_match?.seed ?? level.seed, 960])));
+    _clock = cp <= 0 || !rules.clockable ? null : kClockPresets[(cp - 1).clamp(0, kClockPresets.length - 1)];
+    if (_clock != null) {
+      _clockMs[0] = _clockMs[1] = _clock!.baseSeconds * 1000;
+      _clockPly = s.ply;
+      _startClock();
+    }
+    _setup = false;
+    if (_waitHost) {
+      _waitHost = false;
+      if (mounted) {
+        setState(() {});
+        WidgetsBinding.instance.addPostFrameCallback((_) => _advance());
+      }
+    }
+  }
+
+  /// Sunucu zamanlı saat: kalan süreler hamlelerin sunucu zamanından.
+  void _serverClock() {
+    final c = _clock!, sc = _sc!;
+    int ts(int i) => sc.moveServerMs(i) ?? _sentAt[i] ?? sc.serverNowMs;
+    final rem = [c.baseSeconds * 1000, c.baseSeconds * 1000];
+    var prev = ts(_setupIdx);
+    int? late;
+    for (var k = 0; k < _moveIdx.length; k++) {
+      final p = _moveMover[k].clamp(0, 1);
+      final t = ts(_moveIdx[k]);
+      rem[p] -= t - prev;
+      if (rem[p] < -_lagMs && late == null) late = p;
+      rem[p] += c.incrementSeconds * 1000;
+      prev = t;
+    }
+    if (late == null && !rules.isOver(s)) rem[s.turn] -= sc.serverNowMs - prev;
+    _clockMs[0] = rem[0];
+    _clockMs[1] = rem[1];
+    if (late != null) {
+      // Bir hamle süresi bittikten sonra yapılmış: iki cihaz da aynı sonuca varır.
+      _clockMs[late] = 0;
+      _flag(late, send: false);
+      return;
+    }
+    final side = s.turn;
+    if (_flagged == null && !rules.isOver(s) && !_inbox.any((e) => e.$1 == side)) {
+      if (rem[side] <= 0 && _isLocal(side)) {
+        _flag(side, send: true);
+      } else if (rem[side] < -3000) {
+        _flag(side, send: true); // rakip yanıt vermiyor: bayrak istenir
+      }
+    }
+  }
+
+  void _flag(int side, {required bool send}) {
+    if (_flagged != null || _ended) return;
+    if (send) _sendLogged('f:$side', move: false);
+    _clockMs[side] = math.max(0, _clockMs[side]);
+    setState(() {
+      _flagged = side;
+      _flash = _t(_tTimeUp);
+    });
+    _turn.stop();
+    _end();
+  }
+
+  /// Testler: kalan süreler (ms).
+  @visibleForTesting
+  List<int> get debugClock => List.of(_clockMs);
+
+  /// Testler (görüntü ve çevrimiçi denetim): sıradaki yerel koltuğun ilk
+  /// tahta hamlesini oynar.
+  @visibleForTesting
+  void debugPlayFirst() {
+    final l = _legal;
+    if (l.isEmpty || _busy || _ended) return;
+    _play(l.firstWhere((m) => rules.moveLabel(m, ctx.lang) == null, orElse: () => l.first));
+  }
 
   // ---- Koltuklar: bu cihaz, yapay zekâ ya da çevrimiçi rakip ----------------
   StreamSubscription<(int, String)>? _sub;
@@ -173,6 +333,11 @@ class _BoardViewState extends State<BoardView> {
     _seconds = (ctx.resume['secs'] as num?)?.toInt() ?? 0;
     _hints = (ctx.resume['hints'] as num?)?.toInt() ?? 0;
     r = SeededRandom(mixSeed([level.seed, 31, _seconds]));
+    if (ArBoard.handles(rules, s)) {
+      ArBoard.supported().then((ok) {
+        if (ok && mounted) setState(() => _ar = true);
+      });
+    }
     final clk = ctx.resume['clk'];
     if (clk is List && clk.length == 4) {
       _clock = ClockSpec((clk[0] as num).toInt(), (clk[1] as num).toInt());
@@ -192,9 +357,34 @@ class _BoardViewState extends State<BoardView> {
     final m = _match;
     if (m != null) {
       // Maça geri dönüş: o ana kadarki hamleler beklemeden yeniden oynanır.
-      _inbox.addAll(m.history);
+      for (final (seat, mv) in m.history) {
+        _ingest(seat, mv);
+      }
+      if (_hasSetup && _setupIdx < 0 && m.history.isEmpty) {
+        // Masa sahibi ayarları seçer; katılanlar bekler.
+        if (m.isHost) {
+          _setup = true;
+          // Masa sahibi seçmezse rakip beklemesin: sıra süresi sonunda o anki
+          // seçimle başlanır.
+          _setupT = Timer(Duration(seconds: TurnClock.seconds), () {
+            if (mounted && _setup && !_ended) _startGame();
+          });
+          final last = _lastSetup[rules.id];
+          _picks = last != null && last.$1.length == rules.setupOptions.length ? List.of(last.$1) : List.filled(rules.setupOptions.length, 0);
+          _clockPick = last?.$2 ?? 0;
+        } else {
+          _waitHost = true;
+        }
+      }
       _sub = m.moves.listen((e) {
-        _inbox.add(e);
+        final wasFlag = _flagged;
+        _ingest(e.$1, e.$2);
+        if (wasFlag == null && _flagged != null) {
+          _turn.stop();
+          if (mounted) setState(() {});
+          _end();
+          return;
+        }
         final w = _wake;
         _wake = null;
         w?.complete();
@@ -209,7 +399,18 @@ class _BoardViewState extends State<BoardView> {
 
   /// Kurulum bitti: başlangıç durumu ve saat kurulur, oyun başlar.
   void _startGame() {
+    _setupT?.cancel();
     _lastSetup[rules.id] = (List.of(_picks), _clockPick);
+    if (_match != null) {
+      // Çevrimiçi: seçim maçın ilk kaydı olur; katılanlar aynısını uygular.
+      final mv = 's:${_picks.join(',')};${rules.clockable ? _clockPick : 0}';
+      final idx = _msgN;
+      _sendLogged(mv, move: false);
+      setState(() => _applySetupMsg(mv, idx));
+      _persist();
+      _advance();
+      return;
+    }
     setState(() {
       s = rules.setupStart(s, List.of(_picks), SeededRandom(mixSeed([level.seed, 960, ctx.spec.seed])));
       _clock = _clockPick <= 0 ? null : kClockPresets[_clockPick - 1];
@@ -234,6 +435,11 @@ class _BoardViewState extends State<BoardView> {
   void _tickClock() {
     final c = _clock;
     if (!mounted || c == null || _ended || _flagged != null || _setup) return;
+    if (_match != null && _sc != null && _setupIdx >= 0) {
+      _serverClock();
+      if (mounted && !_ended) setState(() {});
+      return;
+    }
     // Yapılan hamleler için ek süre (Fischer); beyaz 0. yarım hamlede oynar.
     while (_clockPly < s.ply) {
       _clockMs[_clockPly % 2] += c.incrementSeconds * 1000;
@@ -265,6 +471,7 @@ class _BoardViewState extends State<BoardView> {
   void dispose() {
     _timer?.cancel();
     _clockT?.cancel();
+    _setupT?.cancel();
     _sub?.cancel();
     _turn.dispose();
     super.dispose();
@@ -277,7 +484,7 @@ class _BoardViewState extends State<BoardView> {
   });
 
   void _armTurn() {
-    if (_match != null && mounted && !_ended && !_over && !_busy && _isLocal(s.turn) && !rules.needsChance(s)) {
+    if (_match != null && _clock == null && !_setup && !_waitHost && mounted && !_ended && !_over && !_busy && _isLocal(s.turn) && !rules.needsChance(s)) {
       if (!_turn.running) _turn.start(_turnTimeout);
     } else {
       _turn.stop();
@@ -299,7 +506,7 @@ class _BoardViewState extends State<BoardView> {
   Future<int?> _remoteMove(int seat) async {
     while (mounted && !_ended) {
       final i = _inbox.indexWhere((e) => e.$1 == seat);
-      if (i >= 0) return int.tryParse(_inbox.removeAt(i).$2);
+      if (i >= 0) return int.tryParse(_takeInbox(i).$2);
       // Bağlantısı kopan oyuncunun yerine bot geçtiyse ve onu bu cihaz (ev
       // sahibi) oynayacaksa bekleme. Diğer cihazlar ev sahibinin hamlesini bekler
       // (eskiden beklemeden dönülüyor, ev sahibi olmayan cihaz donuyordu).
@@ -325,6 +532,7 @@ class _BoardViewState extends State<BoardView> {
 
   /// Sıra rakipteyse ya da şans olayı bekliyorsa oyunu ilerlet.
   Future<void> _advance() async {
+    if (_setup || _waitHost) return;
     while (mounted && !_ended) {
       if (_over) {
         _turn.stop();
@@ -343,7 +551,7 @@ class _BoardViewState extends State<BoardView> {
       // Sıradaki koltuğun hamlesi zaten geldiyse (geri dönüş ya da devralma) uygula.
       final q = _inbox.indexWhere((e) => e.$1 == s.turn);
       if (q >= 0) {
-        final rm = int.tryParse(_inbox.removeAt(q).$2);
+        final rm = int.tryParse(_takeInbox(q).$2);
         if (rm != null && rules.moves(s).contains(rm)) setState(() => rules.apply(s, rm));
         continue;
       }
@@ -357,7 +565,7 @@ class _BoardViewState extends State<BoardView> {
             rules.apply(s, kPass);
             _flash = null;
           });
-          unawaited(_match?.send('$kPass'));
+          _sendLogged('$kPass');
           continue;
         }
         setState(() => _busy = false);
@@ -385,7 +593,7 @@ class _BoardViewState extends State<BoardView> {
       if (spent < 420) await Future<void>.delayed(Duration(milliseconds: 420 - spent));
       if (!mounted || _ended) return;
       setState(() => rules.apply(s, m));
-      if (mt != null) unawaited(mt.send('$m', asSeat: seat));
+      if (mt != null) _sendLogged('$m', asSeat: seat);
       ctx.sfx(m == kPass ? Sfx.tap : Sfx.place);
     }
   }
@@ -431,7 +639,7 @@ class _BoardViewState extends State<BoardView> {
   void _play(int m, {bool auto = false}) {
     _turn.stop(byPlayer: !auto);
     _undo.add(s.serialize());
-    unawaited(_match?.send('$m'));
+    _sendLogged('$m');
     setState(() {
       rules.apply(s, m);
       _selected = null;
@@ -600,6 +808,17 @@ class _BoardViewState extends State<BoardView> {
 
   Widget _build(BuildContext context) {
     if (_setup) return _setupPanel(context);
+    if (_waitHost) {
+      return Center(
+        child: StudioPanel(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const CircularProgressIndicator(),
+            const SizedBox(height: 12),
+            Text(_t(_tWaitHost), textAlign: TextAlign.center, style: const TextStyle(color: kStudioText, fontWeight: FontWeight.w700)),
+          ]),
+        ),
+      );
+    }
     final status = rules.status(s, ctx.lang);
     final myTurn = _isLocal(s.turn) && !_over;
     // Oyun bitince sıra hapı sonucu gösterir ("Rakip düşünüyor"da kalmaz).
@@ -702,6 +921,15 @@ class _BoardViewState extends State<BoardView> {
             if (_match == null)
               StudioRoundAction(
                   onPressed: _undo.isNotEmpty && !_busy && !_ended ? _doUndo : null, icon: Icons.undo, tooltip: ctx.t('undo')),
+            if (_ar)
+              StudioRoundAction(
+                  key: const ValueKey('ar-board'),
+                  onPressed: () {
+                    final sc = ArBoard.scene(rules, s, '');
+                    if (sc != null) unawaited(ArBoard.open(sc, ctx.lang));
+                  },
+                  icon: Icons.view_in_ar_rounded,
+                  tooltip: _t(kArView)),
             for (final m in _legal)
               if (rules.moveLabel(m, ctx.lang) case final lab?)
                 StudioChoice(
@@ -718,6 +946,12 @@ class _BoardViewState extends State<BoardView> {
       ]);
     });
   }
+}
+
+class _ServerClock {
+  final int? Function(int i) moveServerMs;
+  final int serverNowMs;
+  const _ServerClock(this.moveServerMs, this.serverNowMs);
 }
 
 class _BoardP extends CustomPainter {
@@ -764,3 +998,4 @@ const _tRapid = ['Hızlı', 'Rapid', 'Schnellschach', 'Rápidas', 'Rapide', 'س�
 const _tStartGame = ['Başla', 'Start', 'Los', 'Empezar', 'Commencer', 'ابدأ', 'شروع', 'התחל', 'شروع کریں', 'Начать', 'Почати', 'Zacznij', 'Začít', 'Începe', 'Kezdés', 'Ξεκίνα', 'Inizia', 'Começar', 'Begin', 'Starta', 'Start', 'Start', 'Aloita', '開始', '시작', '开始', 'शुरू करें', 'শুরু করো', 'Mulai', 'Mula', 'เริ่ม', 'Bắt đầu', 'Simulan'];
 const _tTimeUp = ['Süre bitti', 'Time is up', 'Zeit abgelaufen', 'Se acabó el tiempo', 'Temps écoulé', 'انتهى الوقت', 'وقت تمام شد', 'הזמן נגמר', 'وقت ختم', 'Время вышло', 'Час вийшов', 'Koniec czasu', 'Čas vypršel', 'Timpul a expirat', 'Lejárt az idő', 'Τέλος χρόνου', 'Tempo scaduto', 'Tempo esgotado', 'Tijd is om', 'Tiden är ute', 'Tiden er gået', 'Tiden er ute', 'Aika loppui', '時間切れ', '시간 종료', '超时', 'समय समाप्त', 'সময় শেষ', 'Waktu habis', 'Masa tamat', 'หมดเวลา', 'Hết giờ', 'Ubos na ang oras'];
 const _tRival = ['Rakip', 'Opponent', 'Gegner', 'Rival', 'Adversaire', 'الخصم', 'حریف', 'יריב', 'حریف', 'Соперник', 'Суперник', 'Rywal', 'Soupeř', 'Adversar', 'Ellenfél', 'Αντίπαλος', 'Avversario', 'Rival', 'Tegenstander', 'Motståndare', 'Modstander', 'Motstander', 'Vastustaja', '相手', '상대', '对手', 'विरोधी', 'প্রতিপক্ষ', 'Lawan', 'Lawan', 'คู่แข่ง', 'Đối thủ', 'Kalaban'];
+const _tWaitHost = ['Masa sahibi oyun ayarlarını seçiyor…', 'The host is choosing the game settings…', 'Der Gastgeber wählt die Einstellungen…', 'El anfitrión elige los ajustes…', "L'hôte choisit les réglages…", 'المضيف يختار إعدادات اللعبة…', 'میزبان تنظیمات بازی را انتخاب می‌کند…', 'המארח בוחר את הגדרות המשחק…', 'میزبان کھیل کی ترتیبات چن رہا ہے…', 'Хозяин стола выбирает настройки…', 'Господар столу обирає налаштування…', 'Gospodarz wybiera ustawienia gry…', 'Hostitel volí nastavení hry…', 'Gazda alege setările jocului…', 'A házigazda választja a beállításokat…', 'Ο οικοδεσπότης επιλέγει τις ρυθμίσεις…', "L'host sceglie le impostazioni…", 'O anfitrião escolhe as configurações…', 'De gastheer kiest de instellingen…', 'Värden väljer inställningar…', 'Værten vælger indstillinger…', 'Verten velger innstillinger…', 'Isäntä valitsee asetukset…', 'ホストが設定を選んでいます…', '방장이 게임 설정을 고르는 중…', '房主正在选择对局设置…', 'मेज़बान खेल सेटिंग चुन रहा है…', 'হোস্ট খেলার সেটিংস বাছছেন…', 'Tuan rumah memilih pengaturan…', 'Hos sedang memilih tetapan…', 'เจ้าของโต๊ะกำลังเลือกการตั้งค่า…', 'Chủ bàn đang chọn cài đặt…', 'Pumipili ang host ng setting…'];

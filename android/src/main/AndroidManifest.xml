@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- AR masa (pilot): yalnız Google Play AR hizmetleri (ARCore) ve Chrome
+         kurulu mu diye bakılır; izin istenmez, kamera Chrome'un kendi
+         iznidir. Paket görünürlüğü yalnız bu iki paket için. -->
+    <queries>
+        <package android:name="com.google.ar.core" />
+        <package android:name="com.android.chrome" />
+    </queries>
+</manifest>

@@ -37,6 +37,13 @@ class TavlaState extends GridState {
   int get cubeOwner => cubeOn ? pins[29] - 1 : -1;
   bool get cubeOffered => cubeOn && pins[30] == 1;
 
+  // Maç (pins 31..35): 31 hedef puan (0: tek oyun), 32/33 oyuncuların puanı,
+  // 34 Crawford (0 önce, 1 Crawford oyunu, 2 sonrası), 35 yeni oyunun açılış
+  // atışı bekleniyor.
+  int get matchTo => pins.length > 35 ? pins[31] : 0;
+  int matchScore(int p) => pins.length > 35 ? pins[32 + p] : 0;
+  bool get crawfordGame => pins.length > 35 && pins[34] == 1;
+
   @override
   Map<String, Object?> toJson() => {...super.toJson(), 'pn': pins};
 }
@@ -53,7 +60,14 @@ class TavlaRules extends BoardRules<TavlaState> {
   /// Küp oyunda mı (yeni oyunun başlangıç durumu için). Arkadaşla oyunda
   /// kurulum ekranından da açılır ([setupStart]).
   final bool cube;
-  const TavlaRules([this.variant = TavlaVariant.tavla, this.cube = false]);
+
+  /// Maç: bu puana ilk ulaşan kazanır (0: tek oyun). Arkadaşla ve
+  /// çevrimiçi oyunda kurulumdan da seçilir.
+  final int matchTo;
+  const TavlaRules([this.variant = TavlaVariant.tavla, this.cube = false, this.matchTo = 0]);
+
+  /// Seçilebilen maç uzunlukları.
+  static const matchLengths = [0, 3, 5, 7];
 
   /// Küp kurallarının geçerli olduğu çeşitler (vurmalı tavla ailesi).
   bool get cubeAllowed => hits;
@@ -65,7 +79,7 @@ class TavlaRules extends BoardRules<TavlaState> {
   bool get stochastic => true;
 
   @override
-  int get maxPly => 600;
+  int get maxPly => 6000;
 
   static const bar0 = 24, bar1 = 25, off0 = 26, off1 = 27;
 
@@ -88,6 +102,25 @@ class TavlaRules extends BoardRules<TavlaState> {
 
   @override
   TavlaState initial(SeededRandom r) {
+    final s = TavlaState(_startCells(), List.filled(8, 0), List.filled(36, 0));
+    if (cube && cubeAllowed) s.pins[27] = 1;
+    s.pins[31] = matchTo;
+    _opening(s, r);
+    return s;
+  }
+
+  /// İlk atış: zarlar eşit gelmezse büyük atan başlar (zarlarını kullanır).
+  void _opening(TavlaState s, SeededRandom r) {
+    var a = 0, b = 0;
+    while (a == b) {
+      a = 1 + r.nextInt(6);
+      b = 1 + r.nextInt(6);
+    }
+    s.turn = a > b ? 0 : 1;
+    _setDice(s, a, b);
+  }
+
+  List<int> _startCells() {
     final c = List.filled(28, 0);
     switch (variant) {
       case TavlaVariant.tavla:
@@ -130,17 +163,7 @@ class TavlaRules extends BoardRules<TavlaState> {
           c[23 - pts[i]] = -n[i];
         }
     }
-    final s = TavlaState(c, List.filled(8, 0), List.filled(31, 0));
-    if (cube && cubeAllowed) s.pins[27] = 1;
-    // İlk atış: zarlar eşit gelmezse büyük atan başlar (zarlarını kullanır).
-    var a = 0, b = 0;
-    while (a == b) {
-      a = 1 + r.nextInt(6);
-      b = 1 + r.nextInt(6);
-    }
-    s.turn = a > b ? 0 : 1;
-    _setDice(s, a, b);
-    return s;
+    return c;
   }
 
   void _setDice(TavlaState s, int a, int b) {
@@ -163,11 +186,19 @@ class TavlaRules extends BoardRules<TavlaState> {
   }
 
   @override
-  bool needsChance(TavlaState s) => !isOver(s) && s.vars[5] == 0 && !_cubeDecision(s);
+  bool needsChance(TavlaState s) => !isOver(s) && s.vars[5] == 0 && (!_cubeDecision(s) || (s.pins.length > 35 && s.pins[35] == 1));
 
   /// Sırası gelen oyuncu katlayabilir mi (zar atmadan önce).
+  /// Crawford oyununda katlanmaz (maç puanına bir kalan oyuncunun ilk oyunu).
   bool canDouble(TavlaState s) =>
-      s.cubeOn && !isOver(s) && s.vars[5] == 0 && s.pins[30] == 0 && (s.cubeOwner < 0 || s.cubeOwner == s.turn) && s.pins[28] < 6;
+      s.cubeOn &&
+      !isOver(s) &&
+      !s.crawfordGame &&
+      !(s.pins.length > 35 && s.pins[35] == 1) &&
+      s.vars[5] == 0 &&
+      s.pins[30] == 0 &&
+      (s.cubeOwner < 0 || s.cubeOwner == s.turn) &&
+      s.pins[28] < 6;
 
   /// Zar öncesi karar bekleniyor: katla / zar at ya da kabul / pes.
   bool _cubeDecision(TavlaState s) => canDouble(s) || s.cubeOffered;
@@ -183,7 +214,15 @@ class TavlaRules extends BoardRules<TavlaState> {
   }
 
   @override
-  void applyChance(TavlaState s, SeededRandom r) => _setDice(s, 1 + r.nextInt(6), 1 + r.nextInt(6));
+  void applyChance(TavlaState s, SeededRandom r) {
+    if (s.pins.length > 35 && s.pins[35] == 1) {
+      // Maçta yeni oyunun açılış atışı.
+      s.pins[35] = 0;
+      _opening(s, r);
+      return;
+    }
+    _setDice(s, 1 + r.nextInt(6), 1 + r.nextInt(6));
+  }
 
   int sign(int p) => p == 0 ? 1 : -1;
   int mine(TavlaState s, int i, int p) => i < 24 ? (s.cells[i] * sign(p)).clamp(0, 15) : 0;
@@ -358,11 +397,48 @@ class TavlaRules extends BoardRules<TavlaState> {
 
   @override
   void apply(TavlaState s, int m) {
-    final p = s.turn;
     if (m == kTavlaRoll || m == kTavlaDouble || m == kTavlaTake || m == kTavlaDrop) {
       _cube(s, m);
-      return;
+    } else {
+      _applyGame(s, m);
     }
+    if (s.matchTo > 0 && s.vars[0] == 1 && s.pins[31] > 0) scoreGame(s);
+  }
+
+  /// Maçta bir oyun bitti: kazanana küp × kazanç tipi yazılır; hedefe
+  /// ulaşılmadıysa yeni oyun kurulur (Crawford: bir oyuncu hedefe bir puan
+  /// kala oynanan ilk oyunda katlama yok; sonraki oyunlarda yine var).
+  void scoreGame(TavlaState s) {
+    final w = s.vars[7];
+    final int pts = s.cubeValue * (s.vars[6] < 1 ? 1 : s.vars[6]);
+    s.pins[32 + w] += pts;
+    if (s.pins[32 + w] >= s.matchTo) return; // maç bitti (vars[0] = 1 kalır)
+    if (s.pins[34] == 1) {
+      s.pins[34] = 2;
+    } else if (s.pins[34] == 0 && (s.pins[32] == s.matchTo - 1 || s.pins[33] == s.matchTo - 1)) {
+      s.pins[34] = 1;
+    }
+    final fresh = _startCells();
+    for (var i = 0; i < 28; i++) {
+      s.cells[i] = fresh[i];
+    }
+    for (var i = 0; i < 8; i++) {
+      s.vars[i] = 0;
+    }
+    for (var i = 0; i < 27; i++) {
+      s.pins[i] = 0;
+    }
+    s.pins[28] = 0;
+    s.pins[29] = 0;
+    s.pins[30] = 0;
+    s.pins[35] = 1; // açılış atışı (şans olayı)
+    s.last = -1;
+  }
+
+  bool matchOver(TavlaState s) => s.matchTo > 0 && (s.matchScore(0) >= s.matchTo || s.matchScore(1) >= s.matchTo);
+
+  void _applyGame(TavlaState s, int m) {
+    final p = s.turn;
     s.ply++;
     if (m == kPass) {
       for (var i = 1; i <= 4; i++) {
@@ -532,7 +608,11 @@ class TavlaRules extends BoardRules<TavlaState> {
 
   @override
   String status(TavlaState s, String lang) {
-    final base = '● ${pips(s, 0)}  ·  ○ ${pips(s, 1)}';
+    var base = '● ${pips(s, 0)}  ·  ○ ${pips(s, 1)}';
+    if (s.matchTo > 0) {
+      base = '${Strings.pick(_tMatch, lang)} ${s.matchTo}: ● ${s.matchScore(0)} – ${s.matchScore(1)} ○'
+          '${s.crawfordGame ? '  ·  Crawford' : ''}  ·  $base';
+    }
     if (!s.cubeOn) return base;
     final own = s.cubeOwner < 0 ? '' : (s.cubeOwner == 0 ? ' ●' : ' ○');
     final offer = s.cubeOffered ? '  ·  ${Strings.pick(_tOffered, lang)}' : '';
@@ -540,7 +620,12 @@ class TavlaRules extends BoardRules<TavlaState> {
   }
 
   @override
-  List<BoardOption> get setupOptions => cubeAllowed ? const [BoardOption('cube', _tCube, [_tOff, _tOn])] : const [];
+  List<BoardOption> get setupOptions => cubeAllowed
+      ? const [
+          BoardOption('cube', _tCube, [_tOff, _tOn]),
+          BoardOption('match', _tMatch, [_tOneGame, _t3, _t5, _t7]),
+        ]
+      : const [];
 
   @override
   TavlaState setupStart(TavlaState start, List<int> picks, SeededRandom r) {
@@ -551,13 +636,16 @@ class TavlaRules extends BoardRules<TavlaState> {
       s.pins[29] = 0;
       s.pins[30] = 0;
     }
+    if (picks.length > 1 && cubeAllowed) {
+      s.pins[31] = matchLengths[picks[1].clamp(0, matchLengths.length - 1)];
+    }
     return s;
   }
 
   @override
   TavlaState fromJson(Map<String, dynamic> j) {
     final pn = intList(j['pn']);
-    while (pn.length < 31) {
+    while (pn.length < 36) {
       pn.add(0);
     }
     final s = TavlaState(intList(j['g']), intList(j['v']), pn);
@@ -575,3 +663,8 @@ const _tDouble = ['Katla ×2', 'Double ×2', 'Doppeln ×2', 'Doblar ×2', 'Doubl
 const _tTake = ['Kabul et', 'Take', 'Annehmen', 'Aceptar', 'Accepter', 'اقبل', 'قبول', 'קבל', 'قبول', 'Принять', 'Прийняти', 'Przyjmij', 'Přijmout', 'Acceptă', 'Elfogad', 'Δέξου', 'Accetta', 'Aceitar', 'Aannemen', 'Ta', 'Tag imod', 'Ta imot', 'Ota vastaan', '受ける', '받기', '接受', 'स्वीकारें', 'গ্রহণ', 'Terima', 'Terima', 'รับ', 'Nhận', 'Tanggapin'];
 const _tDrop = ['Pes et', 'Pass', 'Aufgeben', 'Rendirse', 'Refuser', 'انسحب', 'تسلیم', 'וותר', 'ہار مانیں', 'Сдаться', 'Здатися', 'Poddaj się', 'Vzdát', 'Renunță', 'Felad', 'Παραιτήσου', 'Rinuncia', 'Desistir', 'Opgeven', 'Ge upp', 'Opgiv', 'Gi opp', 'Luovuta', '降りる', '포기', '认输', 'हार मानें', 'হার মানো', 'Menyerah', 'Menyerah', 'ยอมแพ้', 'Bỏ cuộc', 'Sumuko'];
 const _tOffered = ['katlama önerildi', 'double offered', 'Doppel angeboten', 'doble ofrecido', 'videau proposé', 'عُرضت المضاعفة', 'دوبل پیشنهاد شد', 'הוצעה הכפלה', 'ڈبل کی پیشکش', 'предложено удвоение', 'запропоновано подвоєння', 'zaproponowano dublet', 'nabídnuto zdvojení', 'dublare oferită', 'duplázás felajánlva', 'προτάθηκε διπλασιασμός', 'raddoppio offerto', 'dobra oferecida', 'verdubbeling aangeboden', 'dubbling erbjuden', 'fordobling tilbudt', 'dobling tilbudt', 'tuplausta tarjottu', 'ダブルの提案', '더블 제안', '已提议加倍', 'दोगुने का प्रस्ताव', 'দ্বিগুণের প্রস্তাব', 'penggandaan ditawarkan', 'penggandaan ditawarkan', 'เสนอทวีคูณ', 'đã đề nghị gấp đôi', 'inalok ang doble'];
+const _tMatch = ['Maç', 'Match', 'Match', 'Partida', 'Match', 'مباراة', 'مسابقه', 'משחק', 'میچ', 'Матч', 'Матч', 'Mecz', 'Zápas', 'Meci', 'Meccs', 'Αγώνας', 'Partita', 'Partida', 'Wedstrijd', 'Match', 'Kamp', 'Kamp', 'Ottelu', 'マッチ', '매치', '比赛', 'मैच', 'ম্যাচ', 'Pertandingan', 'Perlawanan', 'แมตช์', 'Trận', 'Laban'];
+const _tOneGame = ['Tek oyun', 'Single game', 'Ein Spiel', 'Una partida', 'Une partie', 'لعبة واحدة', 'یک بازی', 'משחק אחד', 'ایک کھیل', 'Одна партия', 'Одна партія', 'Jedna gra', 'Jedna hra', 'Un joc', 'Egy játszma', 'Ένα παιχνίδι', 'Una partita', 'Um jogo', 'Eén spel', 'Ett parti', 'Ét spil', 'Ett spill', 'Yksi peli', '1ゲーム', '단판', '单局', 'एक खेल', 'এক খেলা', 'Satu permainan', 'Satu permainan', 'เกมเดียว', 'Một ván', 'Isang laro'];
+const _t3 = ['3 puan', '3 points', '3 Punkte', '3 puntos', '3 points', '3 نقاط', '۳ امتیاز', '3 נקודות', '3 پوائنٹ', '3 очка', '3 очки', '3 punkty', '3 body', '3 puncte', '3 pont', '3 πόντοι', '3 punti', '3 pontos', '3 punten', '3 poäng', '3 point', '3 poeng', '3 pistettä', '3点', '3점', '3分', '3 अंक', '৩ পয়েন্ট', '3 poin', '3 mata', '3 แต้ม', '3 điểm', '3 puntos'];
+const _t5 = ['5 puan', '5 points', '5 Punkte', '5 puntos', '5 points', '5 نقاط', '۵ امتیاز', '5 נקודות', '5 پوائنٹ', '5 очков', '5 очок', '5 punktów', '5 bodů', '5 puncte', '5 pont', '5 πόντοι', '5 punti', '5 pontos', '5 punten', '5 poäng', '5 point', '5 poeng', '5 pistettä', '5点', '5점', '5分', '5 अंक', '৫ পয়েন্ট', '5 poin', '5 mata', '5 แต้ม', '5 điểm', '5 puntos'];
+const _t7 = ['7 puan', '7 points', '7 Punkte', '7 puntos', '7 points', '7 نقاط', '۷ امتیاز', '7 נקודות', '7 پوائنٹ', '7 очков', '7 очок', '7 punktów', '7 bodů', '7 puncte', '7 pont', '7 πόντοι', '7 punti', '7 pontos', '7 punten', '7 poäng', '7 point', '7 poeng', '7 pistettä', '7点', '7점', '7分', '7 अंक', '৭ পয়েন্ট', '7 poin', '7 mata', '7 แต้ม', '7 điểm', '7 puntos'];
