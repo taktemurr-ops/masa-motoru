@@ -259,7 +259,7 @@ void main() {
         final board = find.byWidgetPredicate((w) => w is Semantics && w.properties.label == 'board');
         expect(board, findsOneWidget);
         final box = tester.getRect(board);
-        final st = (gl.puzzle as BoardLevel).start as GridState;
+        final st = gl.puzzle.start as GridState;
         final rules = SilkRoadRules(st.vars[3]);
         expect(skin.hit(Offset(box.width * kSilkCityPos[3].$1, box.width * 0.8 * kSilkCityPos[3].$2), box.size, st), 3);
         // Halı alma düğmesi (Tebriz'de ucuz): dokun → yükte bir halı.
