@@ -16,6 +16,7 @@ import 'package:studio_core/experience/replay.dart';
 import 'package:studio_core/experience/voice.dart';
 import 'package:studio_core/experience/xp_texts.dart';
 
+import 'ar_view.dart';
 import 'board_ai.dart';
 import 'board_game.dart';
 import 'board_levels.dart';
@@ -112,6 +113,9 @@ class _BoardViewState extends State<BoardView> {
   PlayContext get ctx => widget.ctx;
   BoardRules get rules => level.rules;
 
+  /// AR masa düğmesi (Satranç/Tavla, destekleyen cihazda).
+  bool _ar = false;
+
   // ---- Arkadaşla oyun kurulumu (Satranç960, katlama küpü) ve satranç saati --
   bool _setup = false;
   List<int> _picks = const [];
@@ -175,6 +179,11 @@ class _BoardViewState extends State<BoardView> {
     _seconds = (ctx.resume['secs'] as num?)?.toInt() ?? 0;
     _hints = (ctx.resume['hints'] as num?)?.toInt() ?? 0;
     r = SeededRandom(mixSeed([level.seed, 31, _seconds]));
+    if (ArBoard.handles(rules, s)) {
+      ArBoard.supported().then((ok) {
+        if (ok && mounted) setState(() => _ar = true);
+      });
+    }
     final clk = ctx.resume['clk'];
     if (clk is List && clk.length == 4) {
       _clock = ClockSpec((clk[0] as num).toInt(), (clk[1] as num).toInt());
@@ -859,6 +868,15 @@ class _BoardViewState extends State<BoardView> {
             if (_match == null)
               StudioRoundAction(
                   onPressed: _undo.isNotEmpty && !_busy && !_ended ? _doUndo : null, icon: Icons.undo, tooltip: ctx.t('undo')),
+            if (_ar)
+              StudioRoundAction(
+                  key: const ValueKey('ar-board'),
+                  onPressed: () {
+                    final sc = ArBoard.scene(rules, s, '');
+                    if (sc != null) unawaited(ArBoard.open(sc, ctx.lang));
+                  },
+                  icon: Icons.view_in_ar_rounded,
+                  tooltip: _t(kArView)),
             for (final m in _legal)
               if (rules.moveLabel(m, ctx.lang) case final lab?)
                 StudioChoice(
