@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:studio_core/app/game_skin.dart';
 
 import 'board_game.dart';
 import 'board_view.dart';
@@ -88,9 +89,13 @@ class TavlaSkin extends BoardSkin {
     final s = st as TavlaState;
     final u = _u(size);
     final h = size.height;
-    c.drawRRect(RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(u * 0.3)), Paint()..color = frame);
-    c.drawRect(Rect.fromLTWH(0, 0, u * 13, h).deflate(u * 0.08), Paint()..color = felt);
-    c.drawRect(Rect.fromLTWH(u * 6, 0, u, h), Paint()..color = frame);
+    // Merkez teması / "Altın masa" kozmetiği: çerçeve ve çuha (yalnız görünüm).
+    final skin = GameSkin.current;
+    final frameC = skin == null ? frame : (skin.goldTable ? skin.frame.last : Color.lerp(frame, skin.frame.last, 0.5)!);
+    final feltC = skin == null ? felt : Color.lerp(felt, skin.felt[1], 0.55)!;
+    c.drawRRect(RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(u * 0.3)), Paint()..color = frameC);
+    c.drawRect(Rect.fromLTWH(0, 0, u * 13, h).deflate(u * 0.08), Paint()..color = feltC);
+    c.drawRect(Rect.fromLTWH(u * 6, 0, u, h), Paint()..color = frameC);
     c.drawRect(Rect.fromLTWH(u * 13, 0, u, h).deflate(u * 0.1), Paint()..color = const Color(0xFF4A2E1A));
     for (var i = 0; i < 24; i++) {
       final r = _pointRect(size, i);

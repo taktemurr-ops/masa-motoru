@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:studio_core/app/game_skin.dart';
 
 import 'board_game.dart';
 import 'board_view.dart';
@@ -29,7 +30,7 @@ abstract class CheckerSkin extends BoardSkin {
 
   void paintBoard(Canvas c, Size size, GridState s, BoardPaintInfo info, {bool allLight = false}) {
     flip = info.human == 1;
-    c.drawRRect(RRect.fromRectAndRadius((Offset.zero & size).inflate(4), const Radius.circular(8)), Paint()..color = const Color(0xFF5A3A22));
+    c.drawRRect(RRect.fromRectAndRadius((Offset.zero & size).inflate(4), const Radius.circular(8)), Paint()..color = GameSkin.current?.frame.last ?? const Color(0xFF5A3A22));
     for (var i = 0; i < s.cells.length; i++) {
       final r = cell(s, size, i);
       final darkSq = !allLight && ((i % s.cols) + (i ~/ s.cols)) % 2 == (s.cols.isEven ? 1 : 0);
