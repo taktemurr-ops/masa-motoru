@@ -193,6 +193,10 @@ class BoardGameRules extends GameRules<BoardLevel> {
     if (_versus(spec)) return const Validation.ok(0);
     // Şanslı oyunlarda sonuç zara bağlı; maçın kurulması yeterli.
     if (level.rules.stochastic) return const Validation.ok(0);
+    // Açılış hamlesi yoksa konum oyunun kendi başlangıç dizilişidir: bütün
+    // maçın benzetimi (Satranç, Kanada Daması gibi büyük tahtalarda telefonda
+    // saniyeler sürüp oyun ekranını yükleme halkasında bırakıyordu) gereksiz.
+    if (openingFor(level.difficulty) == 0) return const Validation.ok(0);
     final (end, judged) = simulateJudged(level, solver: solverFor(level.difficulty));
     if (judged) return Validation.ok(end.ply);
     if (!level.rules.isOver(end) && end.ply < level.rules.maxPly) return const Validation.fail('did not finish');
